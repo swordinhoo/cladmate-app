@@ -3609,6 +3609,244 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
     return [name(legs[0]), spacer, name(legs[1])];
   }
 
+  const _CB_THROAT = 25, _CB_MIN = 0.5 * Math.PI / 180, _CB_MID = 5;
+  function cheatBendGeo(p) {
+    const n = Math.round(+p.middles) === 2 ? 2 : 1;
+    const cladOD = _od(p.pipeOD, p.insulation, p.cladGap, 'the pipe size'), r = cladOD / 2;
+    const R = _sz(p.centreRadius, 'the centre radius');
+    const deg = +p.bendDeg;
+    if (!(deg >= 30 && deg <= 90)) throw new Error('Bend angle must be 30° to 90° for a cheat bend.');
+    const gapC = +p.cladGap || 0, lt = p.lagThick;
+    const lagT = lt != null && lt !== '' && isFinite(+lt) && +lt >= 0 ? +lt : Math.max(0, +p.insulation || 0);
+    const bare = r - gapC - lagT;
+    if (bare > 0 && R <= bare + 1e-9) throw new Error('Centre radius ' + R + ' mm is inside the pipe (' + (Math.round(20 * bare) / 10) + ' mm OD) - check the radius.');
+    if (lagT < 6) throw new Error(String(Math.round(lagT * 10) / 10) + ' mm of insulation is too thin to take a cheat bend: use the Lobster Back or the Welded Bend.');
+    if (R >= cladOD - 1e-9) throw new Error('On a ' + R + ' mm centre radius the lobster\'s throat has room (cladding ' + Math.round(cladOD) + ' mm OD): use the Lobster Back or the Welded Bend.');
+    const mids =n === 2 ? 'Each middle' : 'Middle', tw = +p.throatWidth, twS = String(Math.round(tw * 10) / 10);
+    if (!isFinite(tw) || !(tw > 0)) throw new Error(mids + ' at the throat must be more than 0.');
+    const th = deg * Math.PI / 180, J = th / (n + 1), sJ = Math.sin(J), cJ = Math.cos(J), tJ2 = Math.tan(J / 2);
+    const W = /^[ABCD]$/.test(p.watershed || '') ? p.watershed : /^[ABCD]$/.test(p.bendHand || '') ? p.bendHand : 'A';
+    const hand = /^[ABCD]$/.test(p.bendHand || '') ? p.bendHand : W, CD = W === 'C' || W === 'D';
+    const seam = +p.seamFromThroat || 0, seamEff = ((((hand === 'B' || hand === 'C') ? 360 - seam : seam) % 360) + 360) % 360;
+    const zS = CD ? 1 : -1;
+    const C2 = [R * Math.cos(th), R * Math.sin(th)], d2 = [-Math.sin(th), Math.cos(th)];
+    const shape = al => { const be = J - al, am = r * Math.cos(be) / Math.cos(al), dm = R + r - am, tb = Math.tan(be), ta = Math.tan(al),
+      s1 = (dm * cJ - R) / sJ, yJ1 = dm * sJ + s1 * cJ;
+      return { al, be, am, dm, tb, ta, s1, yJ1, backPast: yJ1 + r * ta, throatPast: yJ1 - r * ta,
+        thr: n === 1 ? -2 * (s1 + am * tb) : (dm - am) * tJ2 - s1 - am * tb }; };
+    const solve = t => { let a0 = 0, a1 = J; for (let i = 0; i < 80; i++) { const m = (a0 + a1) / 2; if (shape(m).thr < t) a0 = m; else a1 = m; } return shape((a0 + a1) / 2); };
+    const pieces = S => { const { am, dm, tb, ta, s1, yJ1 } = S;
+      const wOf = psi => -am * Math.cos(psi);
+      const midStart = (k, w) => k === 1 ? s1 - w * tb : -(w + dm) * tJ2;
+      const midEnd = (k, w) => k === n ? -s1 + w * tb : (w + dm) * tJ2;
+      const endJoint = psi => yJ1 - r * Math.cos(psi) * ta;
+      const point = (k, psi, a) => {
+        const z = zS * r * Math.sin(psi);
+        if (k === 0) return [R - r * Math.cos(psi), a, z];
+        if (k === n + 1) { const q = R - r * Math.cos(psi); return [q * Math.cos(th) - a * d2[0], q * Math.sin(th) - a * d2[1], z]; }
+        const f = k * J, q = dm + wOf(psi);
+        return [q * Math.cos(f) - a * Math.sin(f), q * Math.sin(f) + a * Math.cos(f), z]; };
+      const span = (k, psi, Es, Ef) => k === 0 ? [-Es, endJoint(psi)] : k === n + 1 ? [-Ef, endJoint(psi)] : [midStart(k, wOf(psi)), midEnd(k, wOf(psi))];
+      return { wOf, midStart, midEnd, endJoint, point, span }; };
+    const dCL = (x, y, z) => {
+      let d = Math.hypot(x - R, y > 0 ? y : 0, z);
+      const q = Math.max(0, (x - C2[0]) * d2[0] + (y - C2[1]) * d2[1]);
+      d = Math.min(d, Math.hypot(x - C2[0] - q * d2[0], y - C2[1] - q * d2[1], z));
+      const ang = Math.atan2(y, x);
+      if (ang >= 0 && ang <= th) d = Math.min(d, Math.hypot(Math.hypot(x, y) - R, z));
+      return d;
+    };
+    const extra = v => { const e = +v; return isFinite(e) && e > 0 ? e : 0; };
+    const minExtraOf = S => Math.max(0, Math.ceil(_CB_THROAT - S.throatPast - 1e-9));
+    const lag = r - gapC;
+    const worstPress = (S, gi, gj) => {
+      const P = pieces(S), mE = minExtraOf(S), eS = Math.max(extra(p.startExtra), mE), eF = Math.max(extra(p.finishExtra), mE);
+      const at = (k, psi, f) => { const [s0, s1_] = P.span(k, psi, eS, eF), q = P.point(k, psi, s0 + (s1_ - s0) * f); return lag - dCL(q[0], q[1], q[2]); };
+      let worst = [-Infinity, 0, 0, 0];
+      for (let k = 0; k <= n + 1; k++) {
+        let b = [-Infinity, k, 0, 0];
+        for (let i = 0; i <= gi; i++) for (let j = 0; j <= gj; j++) { const psi = Math.PI * i / gi, f = j / gj, v = at(k, psi, f); if (v > b[0]) b = [v, k, psi, f]; }
+        let [v, , psi, f] = b, hp = Math.PI / gi, hf = 1 / gj;
+        for (let it = 0; it < 200 && hp > 1e-8; it++) { let moved = false;
+          for (const [dp, df] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+            const p2 = Math.min(Math.PI, Math.max(0, psi + dp * hp)), f2 = Math.min(1, Math.max(0, f + df * hf)), v2 = at(k, p2, f2);
+            if (v2 > v) { v = v2; psi = p2; f = f2; moved = true; } }
+          if (!moved) { hp /= 2; hf /= 2; } }
+        if (v > worst[0]) worst = [v, k, psi, f];
+      }
+      return worst;
+    };
+    const pressWarn = Math.min(6, Math.max(2, 0.1 * lagT)), pressLimit = lagT / 3;
+    const limS = pressLimit.toFixed(1).replace(/\.0$/, '') + ' mm allowed on ' + String(Math.round(lagT * 10) / 10) + ' mm of insulation';
+    const tw0 = shape(0).thr, twJ = shape(J).thr;
+    const passes = t => { if (!(t >= _CB_MID && t > tw0 && t < twJ)) return false; const S = solve(t);
+      return S.be > _CB_MIN && S.al > _CB_MIN && worstPress(S, 90, 40)[0] <= pressLimit + 1e-9; };
+    let wk;
+    const okAt = al => { const S = shape(al), w = S.thr >= _CB_MID ? worstPress(S, 45, 20) : [Infinity, 0, 0, 0]; return { al, ok: w[0] <= pressLimit + 1e-9, w }; };
+    const workable = () => {
+      if (wk !== undefined) return wk;
+      const a0 = _CB_MIN, a1 = J - _CB_MIN, NA = 48, scan = [];
+      for (let i = 0; i <= NA; i++) scan.push(okAt(a0 + (a1 - a0) * i / NA));
+      let best = null, cur = null, runs = 0;
+      scan.forEach((s, i) => { if (s.ok) { if (!cur) runs++; cur = cur ? [cur[0], i] : [i, i]; if (!best || cur[1] - cur[0] > best[1] - best[0]) best = cur.slice(); } else cur = null; });
+      if (!best) {
+        let m = scan[0]; scan.forEach(s => { if (s.w[0] < m.w[0]) m = s; });
+        return (wk = { none: true, runs, endLong: isFinite(m.w[0]) && (m.w[1] === 0 || m.w[1] === n + 1) && m.w[2] < Math.PI / 3 });
+      }
+      const edge = (inside, outside) => { for (let it = 0; it < 24; it++) { const m = (inside + outside) / 2; if (okAt(m).ok) inside = m; else outside = m; } return inside; };
+      const aLo = best[0] > 0 ? edge(scan[best[0]].al, scan[best[0] - 1].al) : a0;
+      const aHi = best[1] < NA ? edge(scan[best[1]].al, scan[best[1] + 1].al) : a1;
+      let lo = Math.max(_CB_MID, Math.ceil(shape(aLo).thr - 1e-6)), hi = Math.floor(shape(aHi).thr + 1e-6);
+      for (let i = 0; i < 8 && lo <= hi && !passes(lo); i++) lo++;
+      for (let i = 0; i < 8 && hi >= lo && !passes(hi); i++) hi--;
+      if (!(lo <= hi && passes(lo) && passes(hi))) return (wk = { none: true, runs, endLong: false });
+      const eMin = Math.min(extra(p.startExtra), extra(p.finishExtra));
+      let loE = null, hiE = null, needE = Infinity;
+      for (let t = lo; t <= hi; t++) { const S = solve(t); needE = Math.min(needE, minExtraOf(S)); if (S.throatPast + eMin >= _CB_THROAT - 1e-9) { if (loE === null) loE = t; hiE = t; } }
+      return (wk = { lo, hi, loE, hiE, needE, runs });
+    };
+    const span_ = (a, b) => a === b ? String(a) : a + ' to ' + b;
+    const useW = () => { const w = workable(); return w.none ? null : w.loE !== null ? 'use ' + span_(w.loE, w.hiE) + ' mm on this bend.'
+      : 'use ' + span_(w.lo, w.hi) + ' mm on this bend, with the starter and finisher extras at least ' + w.needE + ' mm.'; };
+    const lagS = String(Math.round(lagT * 10) / 10);
+    const whyNone = () => pressLimit < 2 ? ' - ' + lagS + ' mm of insulation is too thin to take a cheat bend' : workable().endLong ? ' - the radius is too long for a cheat bend' : '';
+    const noneW = () => ' Nothing at the throat fits this bend' + whyNone() + ': use the Lobster Back or the Welded Bend.';
+    if (tw < _CB_MID) { const u = useW(); throw new Error(mids + ' at the throat must be at least ' + _CB_MID + ' mm - the swages need metal between them' + (u ? ': ' + u : '.' + noneW())); }
+    if (!(tw > tw0 && tw < twJ)) { const u = useW(); throw new Error(mids + ' at the throat ' + twS + ' mm will not fit' + (u ? ' - ' + u : '.' + noneW())); }
+    const S = solve(tw), { al, be, am, dm, s1, yJ1, backPast, throatPast } = S;
+    if (be <= _CB_MIN) { const u = useW(); throw new Error(mids + ' at the throat ' + twS + ' mm leaves the middle' + (n === 2 ? 's' : '') + ' cut only ' + (be * 180 / Math.PI).toFixed(2) + '° off square' + (u ? ' - ' + u : '.' + noneW())); }
+    if (al <= _CB_MIN) { const u = useW(); throw new Error(mids + ' at the throat ' + twS + ' mm leaves the end pieces cut only ' + (al * 180 / Math.PI).toFixed(2) + '° off square' + (u ? ' - ' + u : '.' + noneW())); }
+    const { wOf, midStart, midEnd, endJoint, point, span } = pieces(S);
+    const minExtra = minExtraOf(S);
+    const worst = worstPress(S, 90, 40);
+    const press = Math.max(0, worst[0]);
+    const parts = ['starter'].concat(n === 1 ? ['middle'] : ['middle1', 'middle2'], ['finisher']);
+    const partName = k => k === 0 ? 'the starter' : k === n + 1 ? 'the finisher' : n === 1 ? 'the middle' : 'middle ' + k;
+    const pPsi = worst[2] * 180 / Math.PI;
+    const pressWhere = press < 0.05 ? 'nowhere' : partName(worst[1]) + ', ' + (pPsi < 3 ? 'at the throat' : pPsi > 177 ? 'at the back' : Math.round(pPsi) + '° round from the throat');
+    if (press > pressLimit + 1e-9) { const u = useW(), pS = press.toFixed(1);
+      if (u) throw new Error(mids + ' at the throat ' + twS + ' mm presses the lagging ' + pS + ' mm (' + pressWhere + ') - ' + limS + ': ' + u);
+      if (pressLimit < 2) throw new Error('The cover would press the lagging ' + pS + ' mm (' + pressWhere + ') and ' + lagS + ' mm of insulation is too thin to take a cheat bend: use the Lobster Back or the Welded Bend.');
+      throw new Error('The cover would press the lagging ' + pS + ' mm (' + pressWhere + ') - ' + limS + ', and no middle at the throat brings it inside that' + whyNone() + ': use the Lobster Back or the Welded Bend.'); }
+    const ext = (v, who) => { if (v === '' || v == null) v = 0; const e = +v;
+      if (!isFinite(e) || e < 0) throw new Error(who + ' extra must be 0 or more.');
+      if (e > MAX_MM) throw new Error(who + ' extra is ' + e + ' mm - that looks like a stray zero. Largest allowed is ' + MAX_MM + ' mm.');
+      return e; };
+    const Es = ext(p.startExtra, 'Starter'), Ef = ext(p.finishExtra, 'Finisher');
+    { const shortS = Es + throatPast < _CB_THROAT - 1e-9, shortF = Ef + throatPast < _CB_THROAT - 1e-9;
+      if (shortS && shortF) throw new Error('Starter and finisher extras must be at least ' + minExtra + ' mm - each end needs ' + _CB_THROAT + ' mm at the throat.');
+      if (shortS || shortF) { const who = shortS ? 'Starter' : 'Finisher';
+        throw new Error(who + ' extra must be at least ' + minExtra + ' mm - the ' + who.toLowerCase() + ' needs ' + _CB_THROAT + ' mm at the throat.'); } }
+    const NS = 4000, seamR = seamEff * Math.PI / 180, Sm = [0];
+    const ell = t => [am * Math.cos(t), r * Math.sin(t)];
+    for (let i = 1; i <= NS; i++) { const q0 = ell(seamR + 2 * Math.PI * (i - 1) / NS), q1 = ell(seamR + 2 * Math.PI * i / NS); Sm.push(Sm[i - 1] + Math.hypot(q1[0] - q0[0], q1[1] - q0[1])); }
+    const Pm = Sm[NS], Pe = 2 * Math.PI * r;
+    const xAtMid = psi => { const f = (((psi - seamR) / (2 * Math.PI)) % 1 + 1) % 1 * NS, i = Math.min(NS - 1, Math.floor(f)); return Sm[i] + (Sm[i + 1] - Sm[i]) * (f - i); };
+    const psiAtMid = x => { const k = Math.floor(x / Pm), xr = x - k * Pm; let i0 = 0, i1 = NS;
+      while (i1 - i0 > 1) { const m = (i0 + i1) >> 1; if (Sm[m] <= xr) i0 = m; else i1 = m; }
+      return seamR + 2 * Math.PI * (k + (i0 + (xr - Sm[i0]) / (Sm[i0 + 1] - Sm[i0])) / NS); };
+    const xAtEnd = psi => r * ((((psi - seamR) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)), psiAtEnd = x => seamR + x / r;
+    const midLen = (k, psi) => midEnd(k, wOf(psi)) - midStart(k, wOf(psi));
+    const joints = [{ at: [R, yJ1], normal: [-Math.sin(al), Math.cos(al)], between: [0, 1] }];
+    if (n === 2) joints.push({ at: [0, 0], normal: [-Math.sin(th / 2), Math.cos(th / 2)], between: [1, 2] });
+    { const c = Math.cos(th), s = Math.sin(th), rf = v => [c * v[0] + s * v[1], s * v[0] - c * v[1]];
+      joints.push({ at: rf([R, yJ1]), normal: rf([-Math.sin(al), Math.cos(al)]).map(v => -v), between: [n, n + 1] }); }
+    const frames = [{ origin: [R, 0], axis: [0, 1], out: [1, 0], semi: [r, r] }];
+    for (let k = 1; k <= n; k++) { const f = k * J; frames.push({ origin: [dm * Math.cos(f), dm * Math.sin(f)], axis: [-Math.sin(f), Math.cos(f)], out: [Math.cos(f), Math.sin(f)], semi: [am, r] }); }
+    frames.push({ origin: C2.slice(), axis: [-d2[0], -d2[1]], out: [Math.cos(th), Math.sin(th)], semi: [r, r] });
+    return { n, cladOD, r, lag, lagThick: lagT, R, bendDeg: deg, theta: th, J, alpha: al, beta: be, a_m: am, d_m: dm, s1, yJ1, tw, W, hand, seam, seamEff, seamPsi: seamR, zS, frames,
+      backPast, throatPast, minExtra, Es, Ef, press, pressLimit, pressWarn, pressWhere, pressAt: { part: parts[worst[1]], psiDeg: pPsi, along: worst[3] },
+      girthEnd: Pe, girthMid: Pm, parts, partName, joints,
+      startThroat: Es + throatPast, startBack: Es + backPast, finishThroat: Ef + throatPast, finishBack: Ef + backPast,
+      midThroat: midLen(1, 0), midBack: midLen(1, Math.PI),
+      point, span: (k, psi) => span(k, psi, Es, Ef), dCL, wOf, midStart, midEnd, endJoint, xAtMid, psiAtMid, xAtEnd, psiAtEnd,
+      throatRange: () => { const w = workable(); return w.none ? null : w.loE !== null ? [w.loE, w.hiE] : [w.lo, w.hi]; }, throatScanRuns: () => workable().runs };
+  }
+
+  function cheatBendKit(p) {
+    const G = cheatBendGeo(p), { n, r, W, seamPsi, zS } = G, CD = W === 'C' || W === 'D';
+    const kind = n === 2 ? 'dblcheatbend' : 'cheatbend', NAME = n === 2 ? 'Double Cheat Bend' : 'Cheat Bend';
+    const AL = _allow(p), { lapA, lapB, ho } = AL, lapT = lapA + lapB, ND = _nd(p.nDiv, 12), gap = +p.holeEndGap || 0;
+    const swM = isFinite(AL.swM) ? Math.max(0, AL.swM) : 0, swF = isFinite(AL.swF) ? Math.max(0, AL.swF) : 0;
+    const r1 = v => Math.round(v * 10) / 10, dg = v => r1(v * 180 / Math.PI), TAU = 2 * Math.PI;
+    const ys = CD ? 1 : -1;
+    const calc0 = { cladOD: G.cladOD, R: G.R, bendDeg: G.bendDeg, middles: n, jointTurn: G.J * 180 / Math.PI, endCut: G.alpha * 180 / Math.PI,
+      midCut: G.beta * 180 / Math.PI, ...(n === 2 ? { mitre: G.J * 90 / Math.PI } : {}), ovalMajor: 2 * G.a_m, ovalMinor: 2 * r,
+      girthEnd: G.girthEnd, girthMid: G.girthMid, throatWidth: G.tw, midThroat: G.midThroat, midBack: G.midBack,
+      backPast: G.backPast, throatPast: G.throatPast, startThroat: G.startThroat, startBack: G.startBack, finishThroat: G.finishThroat, finishBack: G.finishBack,
+      minExtra: G.minExtra, press: G.press, pressLimit: G.pressLimit, pressWarn: G.pressWarn, pressWhere: G.pressWhere,
+      a_m: G.a_m, d_m: G.d_m, s1: G.s1, yJ1: G.yJ1, seamPsi: G.seamEff, zSign: zS };
+    const lower = k => k === 1 ? 'the starter' : 'middle 1', upper = k => k === n ? 'the finisher' : 'middle 2';
+    const whole = `Cheat bend ${r1(G.bendDeg)}° on a ${r1(G.R)} centre radius in ${n + 2} pieces: starter + ${n === 1 ? 'an oval middle' : '2 oval middles'} + finisher.  `
+      + `End joints turn ${dg(G.J)}°: end cut ${(G.alpha * 180 / Math.PI).toFixed(2)}°, middle ${(G.beta * 180 / Math.PI).toFixed(2)}°`
+      + (n === 2 ? `; the middles meet on a ${(G.J * 90 / Math.PI).toFixed(2)}° mitre` : '');
+    const cladLine = `Bare pipe ${p.pipeOD} + insulation ${p.insulation} = cladding ${G.cladOD.toFixed(0)} mm OD`;
+    const lapLine = `Type ${W}  lap ${lapT} (${lapA === lapB ? lapA + ' each end' : lapA + ' / ' + lapB})  seam ${G.seam}° from throat`;
+    const past = `${r1(G.backPast)} past the weld at the back, ${G.throatPast >= 0 ? r1(G.throatPast) + ' past' : r1(-G.throatPast) + ' short of'} it at the throat`;
+    const pressLine = G.press > G.pressWarn + 1e-9
+      ? `CHECK: presses the lagging ${G.press.toFixed(1)} mm (${G.pressWhere}) - more than usual; offer the first one up before cutting a batch.`
+      : `Presses the lagging ${G.press.toFixed(1)} mm at most (${G.pressWhere}) - the cheat.`;
+    function sheet(k) {
+      const end = k === 0 || k === n + 1, P = end ? G.girthEnd : G.girthMid, psiAt = end ? G.psiAtEnd : G.psiAtMid, xAt = end ? G.xAtEnd : G.xAtMid;
+      let hiF, loF = null, sexHi, sexLo = null;
+      if (end) { const E = k === 0 ? G.Es : G.Ef; hiF = psi => E + G.endJoint(psi); sexHi = k === 0 ? 'FEMALE' : 'MALE'; }
+      else if (ys < 0) { hiF = psi => -G.midStart(k, G.wOf(psi)); loF = psi => -G.midEnd(k, G.wOf(psi)); sexHi = 'MALE'; sexLo = 'FEMALE'; }
+      else { hiF = psi => G.midEnd(k, G.wOf(psi)); loF = psi => G.midStart(k, G.wOf(psi)); sexHi = 'FEMALE'; sexLo = 'MALE'; }
+      const swOf = sx => sx === 'MALE' ? swM : sx === 'FEMALE' ? swF : 0, swHi = swOf(sexHi), swLo = swOf(sexLo);
+      const yT = x => hiF(psiAt(x)) + swHi, yB = x => loF ? loF(psiAt(x)) - swLo : 0;
+      const prim = [], holes = [], ticks = [], steps = 400, xLo = -lapA, xHi = P + lapB, top = [], bot = [];
+      for (let i = 0; i <= steps; i++) { const x = xLo + (xHi - xLo) * i / steps; top.push([x, yT(x)]); if (loF) bot.push([x, yB(x)]); }
+      prim.push({ style: 'cut', pts: loF ? top.concat(bot.reverse(), [top[0]]) : [[xLo, 0]].concat(top, [[xHi, 0]], [[xLo, 0]]) });
+      if (!loF) prim.push({ style: 'fold', pts: [[xLo, 0], [xHi, 0]] });
+      if (k > 0 && k < n + 1 && n === 1) prim.push({ style: 'centre', pts: [[xLo, 0], [xHi, 0]] });
+      if (k > 0 && k < n + 1 && n === 2) { const yc = (hiF(0) + loF(0)) / 2; prim.push({ style: 'centre', pts: [[xLo, yc], [xHi, yc]] }); }
+      [0, P].forEach(xf => prim.push({ style: 'fold', pts: [[xf, yB(xf)], [xf, yT(xf)]] }));
+      const swLine = (f, sx, sw) => { const pts = []; for (let i = 0; i <= steps; i++) { const x = xLo + (xHi - xLo) * i / steps; pts.push([x, f(psiAt(x))]); }
+        prim.push({ style: 'swage', pts, note: sx + ' SWAGE ' + sw }); };
+      if (swHi > 0) swLine(hiF, sexHi, swHi);
+      if (loF && swLo > 0) swLine(loF, sexLo, swLo);
+      [ho, P + ho].forEach(xl => { const t = yT(xl) - gap, b = yB(xl) + gap; _hRow(b, t - b, p.holePitch, gap).forEach(y => holes.push([xl, y])); });
+      for (let q = 0; q <= ND; q++) { const x = q === ND ? P : end ? q * P / ND : xAt(seamPsi + TAU * q / ND), t = yT(x), b = yB(x);
+        prim.push({ style: 'ord', pts: [[x, b], [x, t]] }); ticks.push({ x, y: t, label: (t - b).toFixed(0) }); }
+      [[0, 'THROAT'], [Math.PI, 'BACK']].forEach(([psi, label]) => { const x = xAt(psi); ticks.push({ x, y: (yT(x) + yB(x)) / 2, label }); });
+      const part = G.parts[k], who = end ? (k === 0 ? 'Starter' : 'Finisher') : n === 1 ? 'Middle' : 'Middle ' + k;
+      let meta;
+      if (end) {
+        const E = k === 0 ? G.Es : G.Ef, first = k === 0;
+        meta = [cladLine, whole,
+          `${who} extra ${r1(E)} along the straight from the weld: ${r1(E + G.throatPast)} at the throat, ${r1(E + G.backPast)} at the back from the square end; the joint ${past}`,
+          `${who.toUpperCase()} - the ${first ? 'bottom one, fitted first' : 'top one, fitted last'}; square end on the straight.  ${lapLine}`,
+          first ? `Joint edge FEMALE - ${n === 1 ? 'the middle' : 'middle 1'}'s male locks over it.  Marked face out.`
+                : `Joint edge MALE - it locks over ${n === 1 ? 'the middle' : 'middle 2'}.  Marked face out.`];
+      } else {
+        const lw = lower(k), up = upper(k);
+        const male = `MALE, it locks over ${lw}`, fem = `FEMALE, ${up}'s male locks over it`;
+        meta = [cladLine, whole,
+          `Oval ${r1(2 * G.a_m)} × ${r1(G.cladOD)} - roll it deep way throat to back.  Girth ${r1(P)}.  ${r1(G.midThroat)} at the throat, ${r1(G.midBack)} at the back${n === 1 ? '; centre line marked' : '; datum line marked halfway across the throat'}.`,
+          `${who.toUpperCase()} - ${ys < 0 ? 'top edge meets ' + lw + ', bottom edge ' + up : 'top edge meets ' + up + ', bottom edge ' + lw}.  ${lapLine}`,
+          (ys < 0 ? `Top edge ${male}; bottom edge ${fem}.` : `Top edge ${fem}; bottom edge ${male}.`) + '  Marked face out.',
+          pressLine];
+      }
+      const pc = { kind, title: `${NAME}  -  ${who} 1:1`, cutNote: `CUT 1 OFF (${who.toLowerCase()})`, meta,
+        calc: Object.assign({}, calc0, { part, piece: k + 1, pieces: n + 2, girth: P, dirX: 1, seamX: 0, ...(end ? { extra: k === 0 ? G.Es : G.Ef } : { yDir: ys }) }),
+        prim, holes, ticks, bbox: bboxOf(prim) };
+      if ((k === 0 && !CD) || (k === n + 1 && CD)) { const c = pc.bbox.x0 + pc.bbox.x1, m = _mirrorSheet(pc); m.calc.dirX = -1; m.calc.seamX = c; return m; }
+      return pc;
+    }
+    const out = []; for (let k = 0; k <= n + 1; k++) out.push(sheet(k));
+    return out;
+  }
+  function cheatBend3D(p, nn) {
+    const G = cheatBendGeo(p), N = Math.max(8, Math.round(+nn || 48)), pieces = [];
+    for (let k = 0; k <= G.n + 1; k++) { const a = [], b = [];
+      for (let i = 0; i <= N; i++) { const psi = G.seamPsi + 2 * Math.PI * i / N, sp = G.span(k, psi); a.push(G.point(k, psi, sp[0])); b.push(G.point(k, psi, sp[1])); }
+      pieces.push({ part: G.parts[k], a, b }); }
+    const cl = [[G.R, -G.Es, 0]];
+    for (let i = 0; i <= 24; i++) { const f = G.theta * i / 24; cl.push([G.R * Math.cos(f), G.R * Math.sin(f), 0]); }
+    cl.push([G.R * Math.cos(G.theta) - G.Ef * Math.sin(G.theta), G.R * Math.sin(G.theta) + G.Ef * Math.cos(G.theta), 0]);
+    return { pieces, centreLine: cl, r: G.r, R: G.R, theta: G.theta, middles: G.n, press: G.press };
+  }
+
   function _gussetPiece(o) {
     const { w0, xG, end, CR, lap, c1, c2, two } = o;
     const w = x => w0 + x * x / (2 * xG), wG = w(xG), N = 96;
@@ -8066,7 +8304,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
     return [_sha16(metal), _sha16(marks)];
   }
 
-  const FP = { PIPE_CHART, PAGES, reducer, lobster, lobsterKit, reducerBendKit, reducerBend3D, offsetReducer, angledCone, coneOnSlope, witchesHat, teeBendStub, teeBendHole, teeOnCone, teeOnDome, teeOnConeKit, teeOnDomeKit, teeOnTankTop, yBranch, yBranchKit, breechesKit, flatTeeKit, flatWeldBendKit, flatDoubleBendKit, flatTee3D, splitWrap, isWrap, squareToRound, elbow, elbowKit, flatElbow, flatElbowKit, flatLobster, flatLobsterKit, flatLobster3D, branchOnCylinder, branchHole, teeBody, crossKit, shoeTeeKit, shoeTeeBody, bendETKit, weldSegment, weldBendKit, spacerElbowKit, bendGussetKit, elbowGussetKit, recessKit, flattenKit, europeanTee, europeanTeeNet, trunnionOnBend, bendOnBend, swanNeck, boxKit, endCapKit, watershedBoxKit, pmSquareBoxKit, pmValveBoxKit, pmFlangeBoxKit, pmFlatFlangeBoxKit, nozzleBoxKit, pmFreeSeamBoxKit, pmValveEndKit, raisedEndBoxKit, valveBonnetBoxKit, pmRoundTopKit, domeKit, headProfile, headKit, HEAD_PRESETS, tankTopKit, roundBoxKit, squareBoxKit, dBoxKit, patternArea, materialStats, toDXF, nickPrims: _nickPrims, nickPat: _nickPat, ccRebuild, nestSheets, nestStats, toSheetDXF, nestLabel, nestXform, nestInverse, makePDF, makeKitPDF, dxfLabel, titleBlockFor, pieceName, setPDFFonts, svgPreview, setCanvas, cutPrint, sha1: _sha1 };
+  const FP = { PIPE_CHART, PAGES, reducer, lobster, lobsterKit, reducerBendKit, reducerBend3D, offsetReducer, angledCone, coneOnSlope, witchesHat, teeBendStub, teeBendHole, teeOnCone, teeOnDome, teeOnConeKit, teeOnDomeKit, teeOnTankTop, yBranch, yBranchKit, breechesKit, flatTeeKit, flatWeldBendKit, flatDoubleBendKit, flatTee3D, splitWrap, isWrap, squareToRound, elbow, elbowKit, flatElbow, flatElbowKit, flatLobster, flatLobsterKit, flatLobster3D, branchOnCylinder, branchHole, teeBody, crossKit, shoeTeeKit, shoeTeeBody, bendETKit, weldSegment, weldBendKit, spacerElbowKit, cheatBendGeo, cheatBendKit, cheatBend3D, bendGussetKit, elbowGussetKit, recessKit, flattenKit, europeanTee, europeanTeeNet, trunnionOnBend, bendOnBend, swanNeck, boxKit, endCapKit, watershedBoxKit, pmSquareBoxKit, pmValveBoxKit, pmFlangeBoxKit, pmFlatFlangeBoxKit, nozzleBoxKit, pmFreeSeamBoxKit, pmValveEndKit, raisedEndBoxKit, valveBonnetBoxKit, pmRoundTopKit, domeKit, headProfile, headKit, HEAD_PRESETS, tankTopKit, roundBoxKit, squareBoxKit, dBoxKit, patternArea, materialStats, toDXF, nickPrims: _nickPrims, nickPat: _nickPat, ccRebuild, nestSheets, nestStats, toSheetDXF, nestLabel, nestXform, nestInverse, makePDF, makeKitPDF, dxfLabel, titleBlockFor, pieceName, setPDFFonts, svgPreview, setCanvas, cutPrint, sha1: _sha1 };
   FP.sheetPlan = (pattern, opts) => _planPage(pattern, opts || {});
   if (typeof module !== 'undefined' && module.exports) module.exports = FP;
   root.FP = FP;
@@ -8092,7 +8330,7 @@ addEventListener('error',()=>{ const a=document.getElementById('app'); if(BOOTED
     +'<button type="button" class="btn" id="bfJobs" style="margin-top:8px">Export jobs</button></div>';
   document.getElementById('bfReset').onclick=()=>{ ['cm_settings','cm_sizes','cm_open','cm_drew','cm_recent','cm_desk','cm_sheet'].forEach(k=>{ try{ localStorage.removeItem(k); }catch(e){} }); location.reload(); };
   document.getElementById('bfJobs').onclick=()=>{ let jobs=[]; try{ jobs=JSON.parse(localStorage.getItem('cm_jobs')||'[]'); }catch(e){}
-    saveOut(new Blob([JSON.stringify({app:BRAND.name,ver:'4.88.0',exported:new Date().toISOString(),jobs},null,1)],{type:'application/json'}), BRAND.name+'_jobs_'+new Date().toISOString().slice(0,10)+'.json'); }; });
+    saveOut(new Blob([JSON.stringify({app:BRAND.name,ver:'4.89.0',exported:new Date().toISOString(),jobs},null,1)],{type:'application/json'}), BRAND.name+'_jobs_'+new Date().toISOString().slice(0,10)+'.json'); }; });
 const LOCALE_PAGE=(()=>{ try{ return /-(US|CA|MX|PH)\b/i.test(navigator.language||'') ? 'letter' : 'a3'; }catch(e){ return 'a3'; } })();
 const INCH_PAGE=p=>p==='letter'||p==='legal'||p==='tabloid';
 let SET = Object.assign({ insulation:25, lapTotal:50, holePitch:60, page:LOCALE_PAGE, swage:3, flange:15, nDiv:12, detail:false,
@@ -8143,6 +8381,8 @@ function applyTheme(){ const r=document.documentElement;
   const mt=document.querySelector('meta[name="theme-color"]'); if(mt) mt.setAttribute('content', dark?'#0d0e10':'#ecebe7');
   if(typeof mpRefresh==='function') setTimeout(mpRefresh,0);
   const tt=document.getElementById('themeTog'); if(tt) tt.innerHTML=dark?THEME_SUN:THEME_MOON;
+  try{ if(IOS && isNative()){ const sb=Capacitor.Plugins && Capacitor.Plugins.SystemBars;
+    if(sb && sb.setStyle) Promise.resolve(sb.setStyle({style: dark?'DARK':'LIGHT'})).catch(()=>{}); } }catch(e){}
   applyCanvas(); }
 const THEME_SUN='<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.6"/><path d="M12 2.6v2.4M12 19v2.4M2.6 12h2.4M19 12h2.4M5.3 5.3l1.7 1.7M17 17l1.7 1.7M18.7 5.3 17 7M7 17l-1.7 1.7"/></svg>';
 const THEME_MOON='<svg viewBox="0 0 24 24"><path d="M20 14.6A8.2 8.2 0 0 1 9.4 4a8.2 8.2 0 1 0 10.6 10.6z"/></svg>';
@@ -8186,6 +8426,11 @@ function proFromStore(v){ v = v || store.get('cm_spro', null);
   return v.exp == null || Date.now() <= v.exp + PRO_GRACE_MS; }
 let PRO = OWNER || proFromCode() || proFromStore();
 const STORE = ('' || null);
+const IOS = STORE==='ios';
+const STORE_NAME = IOS ? 'the App Store' : 'Google Play';
+const LEGAL_PRIVACY = '', LEGAL_TERMS = '';
+const WS_QUIET = IOS;
+const dxfDoor = () => !WS_QUIET || CNC;
 const RC_KEY = '';
 const WS_URL = 'https://turboclad.co.uk/pricing#workshop';
 const SITE_URL = 'https://turboclad.co.uk';
@@ -8213,7 +8458,7 @@ function cncFromStore(v){ v = v || store.get('cm_spro', null);
   if(v.cnc && (v.cncExp == null || Date.now() <= v.cncExp + PRO_GRACE_MS)) return true;
   if(!proFromStore(v)) return false;
   return !('cnc' in v) || !!v.gf; }
-function cncCalc(){ return !!(OWNER || cncFromStore() || (PRO && proCodeActive() && cncFromCode())); }
+function cncCalc(){ return !IOS && !!(OWNER || cncFromStore() || (PRO && proCodeActive() && cncFromCode())); }
 function syncCNC(){ CNC = cncCalc(); return CNC; }
 function sproFromInfo(ci){
   let a=null; try{ a = ci && ci.entitlements && ci.entitlements.active; }catch(err){ a=null; }
@@ -8232,7 +8477,7 @@ function devId(){ let d=store.get('cm_dev',null);
   const b=new Uint8Array(16); crypto.getRandomValues(b);
   d=Array.from(b,x=>x.toString(16).padStart(2,'0')).join(''); store.set('cm_dev',d); return d; }
 function seatsBlocked(){ const v=codeVerdict(); return (v && !v.valid && v.reason==='seats') ? v : null; }
-function seatsMsg(v){ return 'This Workshop licence is already in use on '+(v && v.seats!=null ? v.seats+' devices' : 'all its devices')
+function seatsMsg(v){ return 'This '+(WS_QUIET?'':'Workshop ')+'licence is already in use on '+(v && v.seats!=null ? v.seats+' devices' : 'all its devices')
   +'. Ask whoever manages it to free one up, or use one of those devices.'; }
 function applyVerdict(v){ const exp=expFromVerdict(v); store.set('cm_pro_exp',exp);
   PRO = OWNER || (exp===null) || Date.now() <= exp + PRO_GRACE_MS || proFromStore();
@@ -8478,6 +8723,8 @@ const I={
  tangtee:`<svg viewBox="0 0 252 192" xmlns="http://www.w3.org/2000/svg"><path d="M99 109L104 89L227 125L222 145ZM90 126L99 109L222 145L213 162ZM78 139L90 126L213 162L201 175ZM65 146L78 139L201 175L187 182ZM51 147L65 146L187 182L174 183Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M104 89L104 70L227 106L227 125Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M104 70L99 54L222 90L227 106Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M99 54L90 42L213 78L222 90Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M90 42L78 36L201 72L213 78Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M142 56L135 54L135 12L142 15Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M162 177L174 183L51 147L39 141ZM135 54L125 51L125 10L135 12Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M125 51L113 50L113 9L125 10Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M113 50L101 50L101 9L113 9ZM153 165L162 177L39 141L30 129Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M101 50L90 54L90 11L101 9Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M90 54L82 61L82 13L90 11Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M201 72L187 73L65 37L78 36Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/><path d="M145 59L142 56L142 15L145 18ZM144 22L145 18L145 59L144 63Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M148 149L153 165L30 129L25 113Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M82 61L77 73L77 17L82 13Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M187 73L174 80L51 45L65 37ZM77 73L76 87L76 20L77 17ZM174 80L162 94L39 58L51 45ZM148 130L148 149L25 113L25 94ZM162 94L153 111L30 75L39 58Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/><path d="M139 25L144 22L144 63L139 68Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M131 28L139 25L139 68L131 75Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M120 29L131 28L131 75L120 85Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M96 29L108 30L108 97L96 109ZM108 30L120 29L120 85L108 97Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M86 27L96 29L96 109L86 122Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M153 111L148 130L25 94L30 75ZM76 20L79 24L79 104L76 87ZM79 24L86 27L86 122L79 104Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/></svg>`,
  bendet:`<svg viewBox="0 0 252 192" xmlns="http://www.w3.org/2000/svg"><path d="M106 77L110 69L163 85L155 91ZM101 84L106 77L155 91L146 97ZM110 69L113 61L172 78L163 85ZM96 89L101 84L146 97L138 101ZM113 61L115 52L180 71L172 78ZM90 93L96 89L138 101L130 105ZM115 52L115 44L181 63L180 71ZM84 96L90 93L130 105L123 108ZM78 97L84 96L123 108L118 109ZM72 96L78 97L118 109L113 109Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M115 44L113 29L168 45L168 59ZM115 44L115 36L192 58L181 63ZM172 78L180 71L180 159L172 157Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M155 91L163 85L163 157L155 156ZM163 85L172 78L172 157L163 157Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M146 97L155 91L155 156L146 157ZM138 101L146 97L146 157L138 157ZM113 29L108 18L164 35L168 45Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M130 105L138 101L138 157L130 159ZM123 108L130 105L130 159L123 160ZM108 18L100 11L157 28L164 35Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M187 90L196 91L196 164L187 160ZM196 91L200 93L200 169L196 164Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M180 71L186 72L186 160L180 159ZM111 107L113 109L72 96L66 94ZM186 72L192 58L192 162L186 160ZM168 59L168 45L181 56L176 66ZM176 66L181 56L191 72L183 77ZM183 77L191 72L196 91L187 90ZM191 72L193 69L200 93L196 91Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M110 104L111 107L66 94L61 90ZM168 45L164 35L181 48L181 56ZM181 56L181 48L193 69L191 72Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M111 101L110 104L61 90L58 85ZM113 96L111 101L58 85L55 78Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M118 109L123 108L123 160L118 162ZM113 109L118 109L118 162L113 165Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M157 28L148 26L89 9L100 11ZM111 107L113 109L113 165L111 167ZM148 26L137 29L78 12L89 9ZM110 104L111 107L111 167L110 170ZM137 29L126 37L68 20L78 12Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/><path d="M200 169L199 173L199 95L200 93Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M199 173L192 177L192 99L199 95Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M200 93L199 95L191 68L193 69ZM192 177L181 181L181 102L192 99ZM199 95L192 99L184 69L191 68Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M193 69L191 68L176 44L181 48Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M164 35L157 28L176 44L181 48ZM118 90L113 96L55 78L53 71ZM191 68L184 69L168 43L176 44Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M118 82L118 90L53 71L52 63ZM176 44L168 43L148 26L157 28ZM136 182L123 179L123 109L136 109Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M111 172L110 170L110 104L111 101ZM126 37L116 49L59 33L68 20ZM108 63L104 78L52 62L54 47ZM116 49L108 63L54 47L59 33ZM113 175L111 172L111 101L113 96ZM130 77L118 82L52 63L53 54ZM118 177L113 175L113 96L118 90ZM168 43L157 47L137 29L148 26ZM123 179L118 177L118 90L123 91Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/><path d="M181 181L167 183L167 105L181 102ZM192 99L181 102L173 72L184 69Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M151 183L136 182L136 109L151 107ZM167 183L151 183L151 107L167 105ZM181 102L167 105L159 77L173 72Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M130 181L123 179L123 91L130 77ZM184 69L173 72L157 47L168 43ZM173 72L159 77L145 53L157 47ZM151 107L136 109L131 90L145 83ZM167 105L151 107L145 83L159 77Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M157 47L145 53L126 37L137 29ZM121 74L113 85L104 78L108 63ZM145 53L132 63L116 49L126 37ZM132 63L121 74L108 63L116 49ZM131 90L120 96L113 85L121 74ZM136 109L123 109L120 96L131 90ZM145 83L131 90L121 74L132 63ZM159 77L145 83L132 63L145 53Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/></svg>`,
  weldseg:`<svg viewBox="0 0 252 192" xmlns="http://www.w3.org/2000/svg"><path d="M156 164L151 157L161 135L167 140ZM129 56L120 61L106 46L114 40ZM138 50L129 56L114 40L121 32ZM120 61L112 65L99 51L106 46ZM144 44L138 50L121 32L126 25ZM157 171L156 164L167 140L170 146Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M151 157L143 151L153 131L161 135ZM143 92L133 94L120 61L129 56ZM161 135L153 131L153 90L161 89ZM153 90L143 92L129 56L138 50Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M153 131L143 128L143 92L153 90Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M143 151L134 146L143 128L153 131ZM143 128L133 127L133 94L143 92Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M134 146L125 143L133 127L143 128ZM133 127L124 127L124 96L133 94Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M125 143L116 143L124 127L133 127Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M116 143L109 145L116 129L124 127ZM109 145L104 149L112 133L116 129Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/><path d="M156 177L157 171L170 146L169 150ZM167 140L161 135L161 89L167 89ZM165 154L169 150L156 177L151 181ZM170 146L167 140L167 89L170 90Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M112 65L105 67L91 53L99 51ZM148 39L144 44L126 25L128 18ZM161 89L153 90L138 50L144 44ZM167 89L161 89L144 44L148 39Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M133 94L124 96L112 65L120 61ZM124 96L116 98L105 67L112 65ZM105 67L100 67L86 52L91 53ZM149 35L148 39L128 18L128 13Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M116 98L112 100L100 67L105 67ZM100 67L98 65L83 49L86 52Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M124 127L116 129L116 98L124 96ZM116 129L112 133L112 100L116 98Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M112 133L111 138L103 155L104 149ZM111 138L114 143L105 162L103 155Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/><path d="M157 156L165 154L151 181L144 183ZM169 91L170 90L170 146L169 150Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M170 90L167 89L148 39L149 35ZM148 156L157 156L144 183L135 183ZM165 93L169 91L169 150L165 154Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M138 155L148 156L135 183L126 180ZM147 33L149 35L170 90L169 91Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M125 10L128 13L149 35L147 33ZM112 100L111 101L98 65L100 67ZM83 49L82 44L99 62L98 65ZM128 152L138 155L126 180L117 175Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M120 148L128 152L117 175L109 169ZM119 9L125 10L147 33L142 34ZM98 65L99 62L114 102L111 101ZM82 44L85 37L103 57L99 62Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M112 133L111 138L111 101L112 100ZM114 143L120 148L109 169L105 162ZM111 101L114 102L114 143L111 138Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/><path d="M157 95L165 93L165 154L157 156Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M142 34L147 33L169 91L165 93ZM148 97L157 95L157 156L148 156Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M135 36L142 34L165 93L157 95ZM128 101L138 99L138 155L128 152ZM138 99L148 97L148 156L138 155Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M99 62L103 57L120 102L114 102ZM120 102L128 101L128 152L120 148ZM126 40L135 36L157 95L148 97ZM117 45L126 40L148 97L138 99Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M112 11L119 9L142 34L135 36ZM114 102L120 102L120 148L114 143ZM85 37L89 29L109 51L103 57ZM104 16L112 11L135 36L126 40ZM89 29L96 22L117 45L109 51ZM96 22L104 16L126 40L117 45ZM103 57L109 51L128 101L120 102ZM109 51L117 45L138 99L128 101Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/></svg>`,
+ cheatbend:`<svg viewBox="0 0 252 192" xmlns="http://www.w3.org/2000/svg"><path d="M152 82L138 100L119 94L127 75ZM138 100L122 114L108 110L119 94ZM162 64L152 82L127 75L129 55ZM122 114L106 124L95 121L108 110ZM152 123L132 130L122 114L138 100ZM172 116L152 123L138 100L152 82ZM106 124L91 129L80 125L95 121ZM189 109L172 116L152 82L162 64Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M166 48L162 64L129 55L127 36ZM132 130L113 136L106 124L122 114ZM189 153L172 149L172 116L189 109Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M172 149L152 148L152 123L172 116Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M152 148L132 148L132 130L152 123Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M132 148L113 151L113 136L132 130Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M91 129L80 127L66 123L80 125ZM201 158L189 153L189 109L201 105ZM207 164L201 158L201 105L207 102Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M113 136L98 141L91 129L106 124ZM201 105L189 109L162 64L166 48Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M98 141L90 143L80 127L91 129ZM66 123L55 113L74 119L80 127ZM207 102L201 105L166 48L166 35Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M166 35L166 48L127 36L119 21Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M159 27L166 35L119 21L108 12Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M113 151L98 155L98 141L113 136ZM98 155L90 161L90 143L98 141Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M95 9L108 12L159 27L148 25ZM90 161L88 167L88 142L90 143Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/><path d="M205 101L207 102L207 164L205 170Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M196 103L205 101L205 170L196 175Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M55 113L48 98L73 106L74 119ZM159 27L166 35L207 102L205 101Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M90 143L88 142L74 119L80 127ZM74 119L73 106L93 139L88 142ZM148 25L159 27L205 101L196 103Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M48 98L45 80L78 89L73 106Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M80 13L95 9L148 25L134 29ZM88 142L93 139L93 173L88 167ZM66 24L80 13L134 29L117 39ZM45 80L48 59L88 71L78 89ZM55 40L66 24L117 39L101 54ZM48 59L55 40L101 54L88 71Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/><path d="M182 108L196 103L196 175L182 180Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M163 114L182 108L182 180L163 182Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M122 128L142 121L142 183L122 181ZM142 121L163 114L163 182L142 183Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M73 106L78 89L105 134L93 139ZM134 29L148 25L196 103L182 108ZM105 134L122 128L122 181L105 178Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M93 139L105 134L105 178L93 173ZM78 89L88 71L122 128L105 134ZM117 39L134 29L182 108L163 114ZM88 71L101 54L142 121L122 128ZM101 54L117 39L163 114L142 121Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/></svg>`,
+ dblcheatbend:`<svg viewBox="0 0 252 192" xmlns="http://www.w3.org/2000/svg"><path d="M146 80L134 98L119 94L126 75ZM134 98L119 113L108 110L119 94ZM154 62L146 80L126 75L129 55ZM119 113L104 123L94 121L108 110ZM146 111L127 122L119 113L134 98ZM163 98L146 111L134 98L146 80ZM127 122L110 130L104 123L119 113ZM176 86L163 98L146 80L154 62ZM104 123L89 128L80 125L94 121Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M158 45L154 62L129 55L126 36ZM152 128L132 134L127 122L146 111ZM172 123L152 128L146 111L163 98ZM189 153L172 150L172 123L189 119Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M172 150L152 148L152 128L172 123ZM132 134L113 139L110 130L127 122Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M152 148L132 149L132 134L152 128ZM155 32L158 45L126 36L119 21Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M132 149L113 151L113 139L132 134Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M89 128L77 126L66 122L80 125ZM201 158L189 153L189 119L201 116ZM207 164L201 158L201 116L207 115Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M110 130L95 134L89 128L104 123ZM189 119L172 123L163 98L176 86ZM185 74L176 86L154 62L158 45ZM201 116L189 119L176 86L185 74ZM207 115L201 116L185 74L188 66Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M113 139L99 143L95 134L110 130ZM95 134L85 134L77 126L89 128ZM188 66L185 74L158 45L155 32ZM66 122L55 113L70 117L77 126Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M99 143L90 146L85 134L95 134ZM77 126L70 117L82 130L85 134Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M148 23L155 32L119 21L108 12Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M113 151L99 156L99 143L113 139ZM99 156L90 161L90 146L99 143Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M94 9L108 12L148 23L136 21Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/><path d="M205 117L207 115L207 164L205 170Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M196 119L205 117L205 170L196 175Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M184 62L188 66L207 115L205 117Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M55 113L48 98L68 104L70 117ZM184 62L188 66L155 32L148 23Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M90 146L88 147L82 130L85 134ZM70 117L68 104L84 122L82 130Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M48 98L45 79L71 87L68 104ZM82 130L84 122L94 146L88 147ZM136 21L148 23L184 62L174 62ZM68 104L71 87L93 110L84 122Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M90 161L88 167L88 147L90 146ZM80 13L94 9L136 21L122 26ZM66 24L80 13L122 26L106 36ZM88 147L94 146L94 173L88 167ZM45 79L48 59L79 68L71 87ZM55 40L66 24L106 36L91 51ZM48 59L55 40L91 51L79 68Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/><path d="M182 124L196 119L196 175L182 180Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M174 62L184 62L205 117L196 119ZM163 129L182 124L182 180L163 182Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M160 66L174 62L196 119L182 124ZM123 140L143 134L143 183L123 181ZM143 134L163 129L163 182L143 183Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M84 122L93 110L106 144L94 146ZM106 144L123 140L123 181L106 178ZM142 74L160 66L182 124L163 129ZM124 85L142 74L163 129L143 134Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M94 146L106 144L106 178L94 173ZM122 26L136 21L174 62L160 66ZM71 87L79 68L107 98L93 110ZM106 36L122 26L160 66L142 74ZM79 68L91 51L124 85L107 98ZM91 51L106 36L142 74L124 85ZM93 110L107 98L123 140L106 144ZM107 98L124 85L143 134L123 140Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/></svg>`,
  spacerelbow:`<svg viewBox="0 0 252 192" xmlns="http://www.w3.org/2000/svg"><path d="M136 90L147 113L147 160L136 155ZM147 113L152 134L152 165L147 160ZM162 63L173 86L147 113L136 90ZM152 165L151 171L151 152L152 134Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M120 68L136 90L136 155L120 152ZM146 42L162 63L136 90L120 68Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M102 51L120 68L120 152L102 150ZM127 24L146 42L120 68L102 51Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M82 40L102 51L102 150L82 151Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M65 36L82 40L82 151L65 153ZM108 13L127 24L102 51L82 40Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M51 40L65 36L65 153L51 157ZM43 51L51 40L51 157L43 162ZM91 9L108 13L82 40L65 36Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M173 86L178 107L152 134L147 113ZM178 107L176 125L151 152L152 134ZM210 77L208 96L173 86L162 63ZM176 125L168 136L143 163L151 152Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M151 171L143 176L143 163L151 152ZM208 60L210 77L162 63L146 42Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M143 176L129 180L129 167L143 163Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M201 46L208 60L146 42L127 24Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M42 69L43 51L43 162L42 168ZM77 13L91 9L65 36L51 40ZM47 174L42 168L42 69L47 90ZM43 51L51 40L77 13L69 25ZM58 178L47 174L47 90L58 113ZM42 69L43 51L69 25L67 42Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/><path d="M208 96L201 114L178 107L173 86ZM201 114L191 129L176 125L178 107ZM143 163L129 167L155 140L168 136ZM191 129L178 139L168 136L176 125Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M129 167L112 163L137 136L155 140Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M129 180L112 182L112 163L129 167Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M191 37L201 46L127 24L108 13ZM112 182L93 183L93 152L112 163ZM93 183L74 182L74 135L93 152Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M74 182L58 178L58 113L74 135Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M47 90L42 69L67 42L72 63ZM91 9L108 13L191 37L178 35ZM58 113L47 90L72 63L84 86ZM77 13L91 9L178 35L164 39Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/><path d="M178 139L164 143L155 140L168 136ZM164 143L152 141L137 136L155 140Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M137 136L118 125L141 132L152 141Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M112 163L93 152L118 125L137 136ZM118 125L99 108L134 118L141 132Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M93 152L74 135L99 108L118 125Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M74 135L58 113L84 86L99 108ZM99 108L84 86L132 100L134 118Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M69 25L77 13L164 39L152 49ZM67 42L69 25L152 49L141 64ZM72 63L67 42L141 64L134 82ZM84 86L72 63L134 82L132 100Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/></svg>`,
  bendgusset:`<svg viewBox="0 0 252 192" xmlns="http://www.w3.org/2000/svg"><path d="M151 130L157 140L149 152L143 140ZM157 140L160 150L150 164L149 152ZM160 103L168 109L157 140L151 130ZM160 150L157 159L147 173L150 164ZM168 109L172 115L160 150L157 140ZM147 173L140 180L151 165L157 159ZM160 71L168 71L168 109L160 103Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M135 31L143 23L143 140L135 130ZM143 23L149 16L157 34L151 38Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M124 39L135 31L135 130L124 121Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M112 46L124 39L124 121L112 116Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M100 51L112 46L112 116L100 115Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M90 54L100 51L100 115L90 118ZM83 54L90 54L90 118L83 124Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M172 115L170 121L157 159L160 150ZM140 180L130 183L141 168L151 165ZM168 71L172 73L172 115L168 109ZM157 159L151 165L164 125L170 121ZM172 115L170 121L170 75L172 73Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M151 38L157 34L168 71L160 71ZM130 183L118 182L129 167L141 168ZM157 34L160 31L172 73L168 71Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M149 16L150 11L160 31L157 34ZM118 182L106 177L116 163L129 167Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M106 177L95 168L104 156L116 163Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M95 168L87 157L94 147L104 156Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M80 52L83 54L83 124L80 134ZM82 146L80 134L80 52L82 47Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/><path d="M151 165L141 168L155 128L164 125Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M141 168L129 167L142 129L155 128ZM170 121L164 125L164 78L170 75Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M172 73L170 75L157 30L160 31ZM170 75L164 78L151 31L157 30ZM164 125L155 128L155 81L164 78Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M160 31L157 30L147 9L150 11ZM129 167L116 163L128 128L142 129ZM157 30L151 31L140 9L147 9Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M116 163L104 156L115 125L128 128ZM151 31L141 34L130 12L140 9Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M104 156L94 147L104 120L115 125ZM115 125L104 120L104 88L115 87Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M87 157L82 146L82 47L87 40Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/><path d="M155 128L142 129L142 84L155 81ZM164 78L155 81L141 34L151 31Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M128 128L115 125L115 87L128 86ZM142 129L128 128L128 86L142 84ZM155 81L142 84L129 38L141 34Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M141 34L129 38L118 17L130 12ZM128 86L115 87L104 49L116 44ZM142 84L128 86L116 44L129 38Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M104 49L94 55L87 40L95 32ZM115 87L104 88L94 55L104 49ZM116 44L104 49L95 32L106 24ZM129 38L116 44L106 24L118 17Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/></svg>`,
  elbowgusset:`<svg viewBox="0 0 252 192" xmlns="http://www.w3.org/2000/svg"><path d="M173 69L183 89L138 136L129 116ZM183 89L188 107L143 154L138 136Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M115 37L129 56L129 159L115 156Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M99 22L115 37L115 156L99 154Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M82 12L99 22L99 154L82 155Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M67 9L82 12L82 155L67 157Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M55 13L67 9L67 157L55 161ZM48 22L55 13L55 161L48 165Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M47 38L48 22L48 165L47 170Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/><path d="M188 107L186 122L141 170L143 154Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M203 63L205 78L129 56L115 37Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M134 179L123 183L123 180L134 177Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M197 51L203 63L115 37L99 22Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M188 43L197 51L99 22L82 12ZM107 182L91 183L91 170L107 180Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M75 182L61 179L61 136L75 155Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M51 175L47 170L47 38L51 56ZM61 179L51 175L51 56L61 76Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/><path d="M186 122L179 132L134 179L141 170ZM134 179L123 183L167 136L179 132Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M123 183L107 180L152 132L167 136Z" fill="#55626f" stroke="#55626f" stroke-width="1.2" stroke-linejoin="round"/><path d="M107 180L91 170L136 123L152 132Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M91 183L75 182L75 155L91 170Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M75 155L61 136L106 89L120 108Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M67 9L82 12L188 43L177 41ZM55 13L67 9L177 41L165 45ZM48 22L55 13L165 45L154 53Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/><path d="M179 132L167 136L165 135L177 132Z" fill="#414d5a" stroke="#414d5a" stroke-width="1.2" stroke-linejoin="round"/><path d="M152 132L136 123L145 125L154 133Z" fill="#6b7887" stroke="#6b7887" stroke-width="1.2" stroke-linejoin="round"/><path d="M136 123L120 108L140 113L145 125Z" fill="#828f9d" stroke="#828f9d" stroke-width="1.2" stroke-linejoin="round"/><path d="M91 170L75 155L120 108L136 123Z" fill="#9aa7b4" stroke="#9aa7b4" stroke-width="1.2" stroke-linejoin="round"/><path d="M120 108L106 89L137 98L140 113Z" fill="#b4c1cd" stroke="#b4c1cd" stroke-width="1.2" stroke-linejoin="round"/><path d="M47 38L48 22L154 53L145 66ZM51 56L47 38L145 66L140 82ZM61 76L51 56L140 82L137 98Z" fill="#cfdbe5" stroke="#cfdbe5" stroke-width="1.2" stroke-linejoin="round"/></svg>`,
@@ -8629,6 +8876,18 @@ const CHEEK=(k,plain,when,lockOf)=>{ const w=when||(()=>true), lk=lockOf||cheekL
   return [Object.assign(num(k,'Cheek fold (mm, folded 90° into the lockform)'),{when:s=>w(s)&&lk(s)}),Object.assign(num(k,plain),{when:s=>w(s)&&!lk(s)})]; };
 const FLANGELOCK=s=>s.seamMode!=='free'||cheekLock(s);
 const edgeAs=v=>s=>{ if(s.edgeType==='folded'||s.edgeType==='simple') s.edgeType=v; if(s.holePipe==null) s.holePipe=0; return s; };
+const cbLag=s=>FIN()?{lagThick:Math.max(0,Math.round(((+s.pipeOD||0)-crBasePipe(s,{k:'centreRadius'}).od)*50)/100)}:{};
+const cbKit=(s,n)=>FP.cheatBendKit({...s,middles:n,swage:SET.swage,watershed:s.bendHand||'A',...cbLag(s)});
+const cbSync=n=>s=>{ if(s.__touched) return; const k=n===2?'dblcheatbend':'cheatbend';
+  Object.assign(s,freshState(k)); if(FIN()) foldSizeMode(k,s,'pipeins','diameter');
+  try{ const e=FIN()?{...s,insulation:0}:s, m=Math.ceil(FP.cheatBendGeo({...e,middles:n,...cbLag(e),startExtra:1000,finishExtra:1000}).minExtra/5)*5;
+    ['startExtra','finishExtra'].forEach(x=>{ if(!(+s[x]>=m)) s[x]=m; }); }catch(e){} };
+const cbMini=c=>['Ø '+fmtDim(c.cladOD),'Circ '+(Math.PI*c.cladOD).toFixed(0),c.pieces+' pieces · cut 1 each'];
+const cbPast=(v,at)=>'Joint '+Math.round(Math.abs(v))+(v>=0?' past':' short of')+' the weld at the '+at;
+const cbStats=c=>['Clad Ø'+c.cladOD.toFixed(0),'End cut '+c.endCut.toFixed(1)+'° · middle '+c.midCut.toFixed(1)+'°'].concat(c.mitre!=null?['Mitre '+c.mitre.toFixed(1)+'° between the middles']:[],[
+  'Oval '+c.ovalMajor.toFixed(1)+' × '+c.ovalMinor.toFixed(1),'Girth '+c.girthEnd.toFixed(1)+' ends · '+c.girthMid.toFixed(1)+' oval',cbPast(c.backPast,'back'),cbPast(c.throatPast,'throat'),
+  c.press<0.05?'Clear of the lagging':c.press>c.pressWarn+1e-9?'CHECK: presses lagging '+c.press.toFixed(1)+' mm':'Presses the lagging '+c.press.toFixed(1)+' mm'],
+  c.press<0.05?[]:['Press most: '+String(c.pressWhere).replace(/^the /,'').replace(/ round from the throat$/,' off throat')]);
 const F={
  reducer:{name:'Reducer',sub:'Concentric taper',icon:I.cone,free:true,
   defaults:{swage:3,bigPipeOD:168.3,smallPipeOD:114.3,insulation:25,height:150,pieces:1,lapTotal:50,holePitch:40,holeEndGap:20,seamClock:6,nDiv:12},
@@ -8684,6 +8943,20 @@ const F={
   mini:c=>['Ø '+fmtDim(c.cladOD),'Spacer '+fmtDim(c.spacerW),'Girth '+c.girth.toFixed(0)],
   stats:c=>['Clad Ø'+c.cladOD.toFixed(0),'Spacer '+c.spacerW.toFixed(0)+' wide','Oval girth '+c.girth.toFixed(1),'Centres move '+c.centres.toFixed(1)],
   note:'A two-piece elbow pulled apart with a straight band let in on the mitre - for a bend with a spool or flange in it, or to stretch a short-radius elbow. The two legs are cut exactly as the Mitred Elbow\'s; the spacer sits on the mitre, so it is oval, not round, and unrolls to a plain rectangle: the oval\'s true girth by the spacer width, swage on both long edges. Generate prints all three: bottom leg, spacer, top leg, each marked for which way it locks. The spacer\'s ordinate lines sit at the legs\' stations - line them up.'},
+ cheatbend:{name:'Cheat Bend',sub:'Oval middle · tight bend, thick lagging',icon:I.cheatbend,
+  defaults:{bendHand:'A',pipeOD:114.3,insulation:50,centreRadius:102,_xd:1,bendDeg:90,throatWidth:25,startExtra:50,finishExtra:50,lapTotal:50,holePitch:60,holeEndGap:20,seamFromThroat:90,nDiv:12},
+  fields:[pipe('pipeOD','Pipe size'),num('insulation','Insulation (mm)'),{type:'crad',k:'centreRadius',label:'Centre radius'},num('bendDeg','Bend angle (°)',0.1),num('throatWidth','Middle at the throat (mm, joint to joint along the throat)'),num('startExtra','Starter extra (mm)'),num('finishExtra','Finisher extra (mm)'),{type:'abcd',k:'bendHand',label:'Bend type — where it sits'},FAST],
+  build:s=>cbKit(s,1)[1],
+  kit:s=>cbKit(s,1), sync:cbSync(1),
+  mini:cbMini, stats:cbStats,
+  note:'For a short-radius bend under thick lagging, where a lobster\'s throat pinches. A round STARTER and FINISHER on the straights, one OVAL MIDDLE between them. Set the middle at the throat; its back sits on the lagging and the cuts follow. The cover presses the lagging a mm or two - that is the cheat - and the middle\'s sheet says how much and where; past a tenth of the insulation (2 to 6 mm) it is refused, and the refusal says which throat widths work. The starter and finisher extras are measured along the straight from the weld. Cut 1 off each; roll the middle the deep way, throat to back.'},
+ dblcheatbend:{name:'Double Cheat Bend',sub:'Two oval middles · tight bend, thick lagging',icon:I.dblcheatbend,
+  defaults:{bendHand:'A',pipeOD:168.3,insulation:75,centreRadius:152,_xd:1,bendDeg:90,throatWidth:25,startExtra:75,finishExtra:75,lapTotal:50,holePitch:60,holeEndGap:20,seamFromThroat:90,nDiv:12},
+  fields:[pipe('pipeOD','Pipe size'),num('insulation','Insulation (mm)'),{type:'crad',k:'centreRadius',label:'Centre radius'},num('bendDeg','Bend angle (°)',0.1),num('throatWidth','Each middle at the throat (mm, joint to joint along the throat)'),num('startExtra','Starter extra (mm)'),num('finishExtra','Finisher extra (mm)'),{type:'abcd',k:'bendHand',label:'Bend type — where it sits'},FAST],
+  build:s=>cbKit(s,2)[1],
+  kit:s=>cbKit(s,2), sync:cbSync(2),
+  mini:cbMini, stats:cbStats,
+  note:'The Cheat Bend with two OVAL MIDDLES meeting on a plain mitre: each joint turns a third of the bend, not a half, so the cuts are shallower and it sits closer round the bend. For a short-radius bend under thick lagging, where a lobster\'s throat pinches. Set each middle at the throat; their backs sit on the lagging. The cover presses the lagging a mm or two - that is the cheat - and the middles\' sheets say how much and where; past a tenth of the insulation (2 to 6 mm) it is refused. The starter and finisher extras are measured along the straight from the weld. Cut 1 off each - middle 1 and middle 2 lock different ways, so they are marked apart; roll each the deep way, throat to back.'},
  bendgusset:{name:'Bend with Gusset',sub:'Back half + one-piece throat',icon:I.bendgusset,
   defaults:{pipeOD:323.9,insulation:50,centreRadius:457,bendDeg:90,segments:4,startExtra:0,finishExtra:0,gussetPieces:'one',allow1:0,allow2:0,lapTotal:40,holePitch:60,holeEndGap:20,nDiv:12},
   fields:[pipe('pipeOD','Pipe size'),num('insulation','Insulation (mm)'),{type:'crad',k:'centreRadius',label:'Centre radius'},num('bendDeg','Bend angle (°)',0.1),Object.assign(num('segments','Segments (4 = 3 middles + 2 half gores)'),{whole:1}),num('startExtra','Starter extra (mm)'),num('finishExtra','Finisher extra (mm)'),sego('gussetPieces','Gusset in',[{v:'one',label:'One piece'},{v:'two',label:'Two halves'}]),num('allow1','Concave edge 1 allowance (mm)'),num('allow2','Concave edge 2 allowance (mm)')],
@@ -9381,11 +9654,11 @@ function boxParams(shape,s){ const holeOf=(od,x,y)=>+od>0?{dia:+od+2*(+s.insulat
   splitStyle:SET.splitStyle, splitSize:(s.splitSize==null||s.splitSize===''||!isFinite(+s.splitSize))?SET.splitSize:+s.splitSize, lockform:SET.lockform, slotFlange:SET.slotFlange, wsAngle:boxWsAngle(shape,s,1),
   holeA:holeOf(s.holeApipe,s.holeAx,s.holeAy),
   holeB:holeOf(s.holeBpipe,s.holeBx,s.holeBy)}); }
-const ORDER=['elbow','flatelbow','lobster','flatlobster','reducerbend','bendonbend','inctee','cross','eurotee','teebend','teeoncone','teeflatback','teedome','ybranch','trunnion','teereducer','reducer','flatback','oblique','anglecone','slopecone','witcheshat','sqround','obliqueround','roundtop','valveend','roundbox','squarebox','valvebox','risenvbox','bonnetbox','risenbbox','flangebox','wsbox','endcap','conecap','dome','tanktop','teetanktop','dishedend','hemidome','rectround','rasqround','oblxform','ellipsoidal','torihead','spherecap','shoetee','offtee','tangtee','bendet','weldseg','spacerelbow','bendgusset','elbowgusset','flatten','recess','flatflange','nozzlebox','raisedbox','breeches','flattee'];
+const ORDER=['elbow','flatelbow','lobster','flatlobster','reducerbend','bendonbend','inctee','cross','eurotee','teebend','teeoncone','teeflatback','teedome','ybranch','trunnion','teereducer','reducer','flatback','oblique','anglecone','slopecone','witcheshat','sqround','obliqueround','roundtop','valveend','roundbox','squarebox','valvebox','risenvbox','bonnetbox','risenbbox','flangebox','wsbox','endcap','conecap','dome','tanktop','teetanktop','dishedend','hemidome','rectround','rasqround','oblxform','ellipsoidal','torihead','spherecap','shoetee','offtee','tangtee','bendet','weldseg','spacerelbow','bendgusset','elbowgusset','flatten','recess','flatflange','nozzlebox','raisedbox','breeches','flattee','cheatbend','dblcheatbend'];
 const NSK=()=>SET.norsokOn?Math.max(5,+SET.norsokFold||5):0;
 ['squarebox','valvebox','risenvbox','bonnetbox','risenbbox','raisedbox','flangebox','flatflange','nozzlebox','roundbox','wsbox'].forEach(k=>{ const f=F[k]; if(!f) return;
   ['build','kit'].forEach(m=>{ const g=f[m]; if(typeof g==='function') f[m]=s=>g(Object.assign({},s,{norsok:NSK()})); }); });
-const GROUPS=[{t:'Bends',k:['elbow','flatelbow','spacerelbow','elbowgusset','lobster','flatlobster','reducerbend','bendgusset','bendet','weldseg','bendonbend']},{t:'Tees & Branches',k:['inctee','cross','flattee','shoetee','offtee','tangtee','eurotee','ybranch','breeches','teebend','teeoncone','teeflatback','teedome','teetanktop']},{t:'Reducers & Cones',k:['reducer','flatback','oblique','anglecone','slopecone','witcheshat']},{t:'Transitions',k:['sqround','rectround','obliqueround','rasqround','oblxform','flatten','recess']},{t:'Watershed Tops',k:['roundtop','tanktop']},{t:'Boxes',k:['squarebox','valvebox','risenvbox','raisedbox','flangebox','flatflange','nozzlebox','roundbox','wsbox','endcap','conecap']},{t:'Vessel Ends',k:['dome','dishedend','hemidome','ellipsoidal','torihead','spherecap']}];
+const GROUPS=[{t:'Bends',k:['elbow','flatelbow','spacerelbow','elbowgusset','lobster','flatlobster','reducerbend','bendgusset','bendet','cheatbend','dblcheatbend','weldseg','bendonbend']},{t:'Tees & Branches',k:['inctee','cross','flattee','shoetee','offtee','tangtee','eurotee','ybranch','breeches','teebend','teeoncone','teeflatback','teedome','teetanktop']},{t:'Reducers & Cones',k:['reducer','flatback','oblique','anglecone','slopecone','witcheshat']},{t:'Transitions',k:['sqround','rectround','obliqueround','rasqround','oblxform','flatten','recess']},{t:'Watershed Tops',k:['roundtop','tanktop']},{t:'Boxes',k:['squarebox','valvebox','risenvbox','raisedbox','flangebox','flatflange','nozzlebox','roundbox','wsbox','endcap','conecap']},{t:'Vessel Ends',k:['dome','dishedend','hemidome','ellipsoidal','torihead','spherecap']}];
 const BOXKINDS=new Set(GROUPS.find(g=>g.t==='Boxes').k);
 const VARIANTS=[];
 const NALL=new Set(GROUPS.flatMap(g=>g.k).concat(VARIANTS.flatMap(v=>v.members.map(m=>m[0])))).size;
@@ -9454,7 +9727,7 @@ function isFree(k){ return !!F[k].free; }
 function unlocked(k){ return PRO || isFree(k); }
 
 const PLAY=(()=>{
-  const plugin=()=>{ try{ return (STORE==='play' && window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.Purchases) || null; }catch(e){ return null; } };
+  const plugin=()=>{ try{ return (!!STORE && window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.Purchases) || null; }catch(e){ return null; } };
   let ready=false;
   function apply(ci){
     const v=sproFromInfo(ci);
@@ -9492,7 +9765,7 @@ const PLAY=(()=>{
     const p=plugin(); if(!p) return false;
     if(!ready && !(await init())) return false;
     try{ const r=await p.restorePurchases(); return apply(r && r.customerInfo); }
-    catch(e){ toast('Could not reach Google Play just now.'); return false; } }
+    catch(e){ toast('Could not reach '+STORE_NAME+' just now.'); return false; } }
   return { on:()=>!!plugin(), init, packages, buy, restore };
 })();
 function freeList(){ const n=GROUPS.flatMap(g=>g.k).filter(isFree).map(k=>F[k].name).concat(['the pipe chart']);
@@ -9515,8 +9788,9 @@ function showUnlock(){
   const card=(p,on)=>`<button type="button" class="plan${on?' on':''}" data-plan="${p}" aria-pressed="${on}"><span class="pn">${p[0].toUpperCase()+p.slice(1)}</span><span class="pp">–</span><span class="pq">${PQ[p]}</span></button>`;
   const bg=modal(`${mhead(BRAND.name+' Pro')}
     <ul class="prolist">${['All '+NALL+' fittings','Printable 1:1 PDFs','Jobs — save and reprint','Your company name on templates','Area and sheet fit on every pattern'].map(t=>`<li>${UIC.check}<span>${t}</span></li>`).join('')}</ul>
-    <div class="wsline">DXF cut files for a CNC table are part of Workshop, a licence for the whole shop.${web&&WS_URL?` <a href="${WS_URL}" target="_blank" rel="noopener">About Workshop</a>`:''}</div>
-    ${play?`<div class="plans" id="rcPlans"><div class="hint" style="grid-column:1/-1;margin:0;text-align:left">Asking Google Play for today’s prices…</div></div>`:''}
+    ${WS_QUIET?'':`<div class="wsline">DXF cut files for a CNC table are part of Workshop, a licence for the whole shop.${web&&WS_URL?` <a href="${WS_URL}" target="_blank" rel="noopener">About Workshop</a>`:''}</div>`}
+    ${play?`<div class="plans" id="rcPlans"><div class="hint" style="grid-column:1/-1;margin:0;text-align:left">Asking ${STORE_NAME} for today’s prices…</div></div>`:''}
+    ${play&&IOS?`<div class="hint subterms" style="text-align:left;margin:0 0 10px">Monthly and Annual renew automatically until you cancel. Payment is taken from your Apple Account when you confirm, and again at each renewal unless you cancel at least 24 hours before the period ends. Manage or cancel in your Apple Account settings. Lifetime is paid once.${[LEGAL_TERMS&&`<a class="suplink" href="${LEGAL_TERMS}" target="_blank" rel="noopener" style="color:var(--acc-text);font-weight:600;text-decoration:none">Terms of Use</a>`,LEGAL_PRIVACY&&`<a class="suplink" href="${LEGAL_PRIVACY}" target="_blank" rel="noopener" style="color:var(--acc-text);font-weight:600;text-decoration:none">Privacy Policy</a>`].filter(Boolean).map((a,i)=>(i?' · ':' ')+a).join('')}</div>`:''}
     ${web?`<div class="plans" id="webPlans">${['monthly','annual','lifetime'].map(p=>card(p,p==='annual')).join('')}</div><div class="plansale" id="planSale"></div>`:''}
     <div class="mbtns">
       ${play||web?`<button type="button" class="btn primary" id="buyBtn">Buy Pro</button>`:''}
@@ -9526,7 +9800,7 @@ function showUnlock(){
     <div class="codebox" id="codeBox"${play||web?' hidden':''}><label for="licIn">Your code</label>
       <div class="codein"><input id="licIn" placeholder="CM2-XXXX-XXXX-XXXX" autocapitalize="characters" autocomplete="off" spellcheck="false"><button type="button" class="btn primary" id="licGo">Unlock</button></div></div>
     <div class="hint" id="buyMsg" style="text-align:left" hidden></div>
-    <div class="freeline">Free keeps working with no code: ${freeList()}.${web?' Your code arrives by email the moment you pay.':''} ${BRAND.email?`Bought it and lost your code? Email <a class="suplink" href="mailto:${BRAND.email}" style="color:var(--acc-text);font-weight:600;text-decoration:none">${BRAND.email}</a>.`:'Bought it and lost your code? Get in touch wherever you bought it.'}</div>`,'prom');
+    <div class="freeline">Free keeps working${IOS?'':' with no code'}: ${freeList()}.${web?' Your code arrives by email the moment you pay.':''} ${BRAND.email?`${IOS?'Need help?':'Bought it and lost your code?'} Email <a class="suplink" href="mailto:${BRAND.email}" style="color:var(--acc-text);font-weight:600;text-decoration:none">${BRAND.email}</a>.`:(IOS?'':'Bought it and lost your code? Get in touch wherever you bought it.')}</div>`,'prom');
   let sel='annual';
   const buy=bg.querySelector('#buyBtn'), msg=bg.querySelector('#buyMsg'), li=bg.querySelector('#licIn');
   const pick=(box,v)=>box.querySelectorAll('.plan').forEach(b=>{ const on=b.dataset.plan===String(v); b.classList.toggle('on',on); b.setAttribute('aria-pressed',on); });
@@ -9566,11 +9840,11 @@ function showUnlock(){
     if(rb) rb.onclick=async()=>{ rb.disabled=true; rb.textContent='Checking…';
       const ok=await PLAY.restore();
       if(ok){ bg.remove(); toast('Pro restored — nice one!'); }
-      else { rb.disabled=false; rb.textContent='Restore a purchase'; toast('Nothing to restore on this Google account.'); } };
+      else { rb.disabled=false; rb.textContent='Restore a purchase'; toast('Nothing to restore on this '+(IOS?'Apple Account':'Google account')+'.'); } };
     buy.disabled=true;
     PLAY.packages().then(l=>{ list=l||[];
       if(!box) return;
-      if(!list.length){ box.innerHTML='<div class="hint" style="grid-column:1/-1;margin:0;text-align:left">Google Play is not answering just now — try again when you have signal.</div>'; return; }
+      if(!list.length){ box.innerHTML='<div class="hint" style="grid-column:1/-1;margin:0;text-align:left">'+STORE_NAME[0].toUpperCase()+STORE_NAME.slice(1)+' is not answering just now — try again when you have signal.</div>'; return; }
       const say={ MONTHLY:'a month', ANNUAL:'a year', LIFETIME:'once' }, nm={ MONTHLY:'Monthly', ANNUAL:'Annual', LIFETIME:'Lifetime' };
       sel=Math.max(0,list.findIndex(p=>p.packageType==='ANNUAL'));
       box.innerHTML=list.map((p,i)=>`<button type="button" class="plan${i===sel?' on':''}" data-plan="${i}" aria-pressed="${i===sel}"><span class="pn">${esc(nm[p.packageType]||'Pro')}</span><span class="pp">${esc(p.product.priceString)}</span><span class="pq">${say[p.packageType]||''}</span></button>`).join('');
@@ -9747,6 +10021,8 @@ const SYN={ elbow:'two piece mitre cut bend 90 45 pipe miter',
   bendet:'tight radius bend short radius lobster mitred throat segmented bend',
   weldseg:'welded bend segment segmented bend mitre measured back throat site pipe bend gore starter finisher',
   spacerelbow:'elbow spacer section spacer band spool piece stretched elbow oval mitre',
+  cheatbend:'cheat bend short radius tight radius thick lagging oval middle three piece quick cover pinched throat',
+  dblcheatbend:'double cheat bend two middles four piece short radius tight radius thick lagging oval quick cover pinched throat',
   bendgusset:'bend gusset piece throat gusset segmented lobster back half',
   elbowgusset:'elbow gusset piece throat gusset mitred elbow back half diagonal',
   flatten:'flattening flattened pipe recess round to flat transition landing strip clearance obstruction',
@@ -11131,6 +11407,49 @@ function t3spacerelbow(s){
     l0.push([e[0],e[1],Z]); l1.push(e); s1.push(q); g1.push([q[0]+L*d2[0], q[1], q[2]+L*d2[2]]); }
   return t3parts([t3stations([l0,l1]), t3stations([l1.map(q=>q.slice()),s1]), t3stations([s1.map(q=>q.slice()),g1])]);
 }
+function t3cbRings(s,n){
+  const r=((+s.pipeOD||114.3)+2*((+s.insulation||0)+(+s.cladGap||0)))/2, R=Math.max(r*0.25,+s.centreRadius||102);
+  const th=Math.max(30,Math.min(90,+s.bendDeg||90))*Math.PI/180, J=th/(n+1), sJ=Math.sin(J), cJ=Math.cos(J), tJ2=Math.tan(J/2);
+  const tw=Math.max(1,+s.throatWidth||25), lo=0.5*Math.PI/180;
+  const shape=al=>{ const be=J-al, am=r*Math.cos(be)/Math.cos(al), dm=R+r-am, tb=Math.tan(be), s1=(dm*cJ-R)/sJ;
+    return {al,am,dm,tb,s1,thr:n===1?-2*(s1+am*tb):(dm-am)*tJ2-s1-am*tb}; };
+  let a0=lo, a1=J-lo; for(let i=0;i<80;i++){ const m=(a0+a1)/2; if(shape(m).thr<tw) a0=m; else a1=m; }
+  const {al,am,dm,tb,s1}=shape((a0+a1)/2), ta=Math.tan(al), yJ1=dm*sJ+s1*cJ, tp=yJ1-r*ta;
+  const Es=Math.max(25-tp,+s.startExtra||0), Ef=Math.max(25-tp,+s.finishExtra||0);
+  const hand=/^[ABCD]$/.test(s.bendHand||'')?s.bendHand:'A', zS=hand==='C'||hand==='D'?1:-1, sm=+s.seamFromThroat||0;
+  const seam=((((hand==='B'||hand==='C')?360-sm:sm)%360)+360)%360*Math.PI/180;
+  const wOf=psi=>-am*Math.cos(psi), ej=psi=>yJ1-r*Math.cos(psi)*ta;
+  const span=(k,psi)=>{ if(k===0) return [-Es,ej(psi)]; if(k===n+1) return [-Ef,ej(psi)]; const w=wOf(psi);
+    return [k===1?s1-w*tb:-(w+dm)*tJ2, k===n?-s1+w*tb:(w+dm)*tJ2]; };
+  const pt=(k,psi,a)=>{ const z=zS*r*Math.sin(psi);
+    if(k===0) return [R-r*Math.cos(psi),a,z];
+    if(k===n+1){ const q=R-r*Math.cos(psi); return [q*Math.cos(th)+a*Math.sin(th),q*Math.sin(th)-a*Math.cos(th),z]; }
+    const f=k*J, q=dm+wOf(psi); return [q*Math.cos(f)-a*Math.sin(f),q*Math.sin(f)+a*Math.cos(f),z]; };
+  const pieces=[];
+  for(let k=0;k<=n+1;k++){ const a=[], b=[];
+    for(let i=0;i<=T3N;i++){ const psi=seam+2*Math.PI*i/T3N, sp=span(k,psi); a.push(pt(k,psi,sp[0])); b.push(pt(k,psi,sp[1])); }
+    pieces.push({a,b}); }
+  return {pieces,r,R,theta:th};
+}
+function t3cheatbend(s,n){
+  let P=null; try{ P=FP.cheatBend3D(Object.assign({},s,{middles:n,watershed:s.bendHand||'A'}),T3N); }catch(e){ P=null; }
+  if(!P) P=t3cbRings(s,n);
+  const CD=s.bendHand==='C'||s.bendHand==='D', R=P.R, c=Math.cos(P.theta), sn=Math.sin(P.theta), last=P.pieces.length-1;
+  const M=CD?q=>[R-q[0],q[2],q[1]]:q=>[R-c*q[0]-sn*q[1],-q[2],sn*q[0]-c*q[1]];
+  const L=P.pieces.map((p,k)=>{ const a=p.a.map(M), b=p.b.map(M), fwd=CD?k<last:k===last; return t3place(t3stations(fwd?[a,b]:[b,a]),s); });
+  if(!CD) L.reverse();
+  const mid=row=>{ const m=row.length-1; let x=0,y=0,z=0; for(let i=0;i<m;i++){ x+=row[i][0]; y+=row[i][1]; z+=row[i][2]; } return [x/m,y/m,z/m]; };
+  const D=(+s.pipeOD||0)+2*(+s.insulation||0), stick=Math.max(40,0.8*P.r);
+  const stub=(sq,jt)=>{ const c0=mid(sq), c1=mid(jt), u=t3unit([c0[0]-c1[0],c0[1]-c1[1],c0[2]-c1[2]]);
+    return t3pipe(c0,[c0[0]+u[0]*stick,c0[1]+u[1]*stick,c0[2]+u[2]*stick],D>0?D:2*P.r,-1); };
+  const G0=L[0], GN=L[L.length-1], pipes=[stub(G0.rows3[0],G0.rows3[1]),stub(GN.rows3[1],GN.rows3[0])];
+  const RZ=(G,j)=>{ const row=G.rows3[j]; let z=0; for(const q of row) z+=q[2]; return z/(row.length||1); };
+  let z0=1e9,z1=-1e9; L.forEach(G=>G.rows3.forEach(row=>row.forEach(q=>{ if(q[2]<z0)z0=q[2]; if(q[2]>z1)z1=q[2]; })));
+  const tz=(z1-z0)*1e-3;
+  L.forEach(G=>{ G.beads=[false,false]; });
+  for(let m=0;m+1<L.length;m++){ if(RZ(L[m+1],1)<RZ(L[m],0)-tz) L[m+1].beads[0]=true; else L[m].beads[1]=true; }
+  return t3parts(L.concat(pipes));
+}
 function t3bendgusset(s){
   const r=((+s.pipeOD||323.9)+2*((+s.insulation||0)+(+s.cladGap||0)))/2;
   const CR=Math.max(r+1,+s.centreRadius||457), A=Math.max(5,Math.min(180,+s.bendDeg||90))*Math.PI/180, N=Math.max(1,Math.min(DCAP,Math.round(+s.segments||4)));
@@ -11206,7 +11525,7 @@ const T3B={elbow:s=>t3place(t3elbow(s),s),lobster:s=>t3place(t3lobster(s),s),red
     const ws=veRise(s), W=Math.max(1,+s.boxW||775);
     return t3parts([lid,t3pipe([0,0,ws*Math.max(0,1-d/W)],[0,0,ws+0.25*W],d,-1)]); },
   tanktop:t3tanktop,inctee:t3tee,cross:t3cross,teereducer:t3tee,eurotee:t3eurotee,
-  teeoncone:t3teeoncone,teeflatback:t3teeoncone,teedome:t3teedome,shoetee:t3shoetee,bendet:t3bendet,weldseg:t3weldseg,spacerelbow:t3spacerelbow,bendgusset:t3bendgusset,elbowgusset:t3elbowgusset,flatten:t3flatten,recess:t3recess,offtee:s=>t3tee(Object.assign({},s,{angle:90})),tangtee:s=>t3tee(Object.assign({},s,{angle:90,__tangent:1})),teetanktop:t3teetanktop,
+  teeoncone:t3teeoncone,teeflatback:t3teeoncone,teedome:t3teedome,shoetee:t3shoetee,bendet:t3bendet,weldseg:t3weldseg,spacerelbow:t3spacerelbow,cheatbend:s=>t3cheatbend(s,1),dblcheatbend:s=>t3cheatbend(s,2),bendgusset:t3bendgusset,elbowgusset:t3elbowgusset,flatten:t3flatten,recess:t3recess,offtee:s=>t3tee(Object.assign({},s,{angle:90})),tangtee:s=>t3tee(Object.assign({},s,{angle:90,__tangent:1})),teetanktop:t3teetanktop,
   teebend:t3teebend,trunnion:t3trunnion,
   sqround:t3sqround,rectround:t3sqround,obliqueround:t3sqround,
   rasqround:t3sqround,oblxform:t3sqround,wsbox:t3wsbox,ybranch:t3ybranch,witcheshat:t3witcheshat,flatelbow:t3flatelbow,flatlobster:s=>t3flatlobster(s),squarebox:t3squarebox,valvebox:t3valvebox,risenvbox:t3valvebox,bonnetbox:t3bonnetbox,risenbbox:t3bonnetbox,flangebox:t3flangebox,flatflange:t3flatflange,raisedbox:t3raisedbox,breeches:t3breeches,flattee:t3flattee,roundbox:t3roundbox,endcap:t3endcap,conecap:t3endcap,nozzlebox:t3nozzlebox,
@@ -11547,7 +11866,7 @@ function t3obInk(PIECES,BV,quads,col,SZ){
     const tail='" stroke="'+col+'" stroke-width="'+(G.lap?0.9:1.2)+'" stroke-linecap="round" opacity="'+(G.lap?0.4:0.8)+'" vector-effect="non-scaling-stroke"/>';
     sg.forEach(([a,b])=>quads.push({d:(a.d+b.d)/2+SZ*0.004,s:'<line x1="'+a.x.toFixed(1)+'" y1="'+a.y.toFixed(1)+'" x2="'+b.x.toFixed(1)+'" y2="'+b.y.toFixed(1)+tail})); }); }
 
-const SWAGEKIND={elbow:1,lobster:1,bendonbend:1,reducerbend:1};
+const SWAGEKIND={elbow:1,lobster:1,bendonbend:1,reducerbend:1,cheatbend:1,dblcheatbend:1};
 let T3PICK=null;
 const t3proj=(az,el)=>{ const ca=Math.cos(az), sa=Math.sin(az), ce=Math.cos(el), se=Math.sin(el);
   return p=>{ const y=p[0]*sa+p[1]*ca; return {x:p[1]*sa-p[0]*ca, y:-(p[2]*ce-y*se), d:y*ce+p[2]*se}; }; };
@@ -12444,6 +12763,12 @@ const mpRbEnds=G=>{ const pN=mpRbLast(G), c0=G.ctr(0,0), cN=G.ctr(pN,-1);
   const a0=ax(0,0), aN=ax(pN,-1), x=mpX(a0,aN);
   if(!(mpL(x)>1e-6)) return [c0,cN,mpMid(c0,cN)];
   const pn=mpN(x); return [c0,cN,G.meet(c0,mpX(pn,a0),cN,mpX(pn,aN))]; };
+const mpCheat=(G,s)=>{ const N=G.parts.filter(P=>!P.fade).reduce((m,P)=>Math.max(m,P.i),0), CD=s.bendHand==='C'||s.bendHand==='D';
+  const e0=G.ctr(0,0), a0=mpN(mpS(G.ctr(0,1),e0)), eN=G.ctr(N,-1), aN=mpN(mpS(G.ctr(N,0),eN));
+  const w0=mpA(e0,mpM(a0,+(CD?s.startExtra:s.finishExtra)||0)), wN=mpA(eN,mpM(aN,+(CD?s.finishExtra:s.startExtra)||0));
+  const pn=mpN(mpX(a0,aN)), C=G.meet(w0,mpX(pn,a0),wN,mpX(pn,aN)), b=mpBend(G,s,{c:[w0,mpMid(w0,wN),wN],C});
+  b[0]=G.dia(0,0,G.L('Pipe Ø',mpCd(s,s.pipeOD)),{clearAll:true});
+  return b; };
 Object.assign(MPSPEC,{
   elbow:{v:[-0.28,0.30],ends:[[0,0],[0,-1]],dims:(G,s)=>{ const c0=G.ctr(0,0), cm=G.ctr(0,1), c2=G.ctr(0,-1);
     return [G.dia(0,0,G.L('Pipe Ø',mpCd(s,s.pipeOD))),G.bend(c0,cm,c2,G.L('Angle',s.bendDeg,'°'),mpL(mpS(cm,c0))*0.55)]; }},
@@ -12455,6 +12780,8 @@ Object.assign(MPSPEC,{
     return [G.dia(2,-1,G.L('Pipe Ø',mpCd(s,s.pipeOD))),
       G.lin(s0,s1,G.L('Spacer',s.spacerWidth),{side:mpN(mpS(M,sc)),clear:G.rows(1,0).concat(G.rows(1,-1)),off:0.5,ext:'cl'}),
       G.bend(a0,M,b1,G.L('Angle',s.bendDeg,'°'),mpL(mpS(M,a0))*0.35)]; }},
+  cheatbend:{v:[-0.55,0.34],ends:[],dims:mpCheat},
+  dblcheatbend:{v:[-0.55,0.34],ends:[],dims:mpCheat},
   elbowgusset:{v:[0.45,0.28],dims:(G,s)=>{ const r=mpCd(s,s.pipeOD)/2, o=+s.opposite||0, d=+s.adjacent||0;
     const T=[r,0,-r], B=[r,0,-r-o], C=[r+d,0,-r];
     return [G.dia(3,0,G.L('Pipe Ø',mpCd(s,s.pipeOD))),G.cl(T,B),G.cl(T,C),G.cl(B,C),
@@ -13764,7 +14091,7 @@ function allowFor(kind,s){ const A={}; if(!s) return A;
 const NOHOLES={squarebox:1,valvebox:1,risenvbox:1,bonnetbox:1,risenbbox:1,raisedbox:1,flangebox:1,flatflange:1,nozzlebox:1,roundbox:1,wsbox:1,valveend:1,roundtop:1};
 function printSidecar(kind,s,job,qty){ const fit=F[kind];
   return {inputs:inputsFor(kind,s), allow:allowFor(kind,s), fitting:fit?(fit.name+(fit.sub?' · '+fit.sub:'')):kind, name:fit?fit.name:'', job:job||null, qty:qty||1}; }
-function printOpts(){ return {page:SET.page, orient:'auto', brand:(PRO&&SET.brand)||undefined, date:new Date(), version:'4.88.0'}; }
+function printOpts(){ return {page:SET.page, orient:'auto', brand:(PRO&&SET.brand)||undefined, date:new Date(), version:'4.89.0'}; }
 function sizeTag(p){ p=p||{}; const n=v=>v!=null&&v!==''&&isFinite(+v)&&+v>0?String(+v):'', ins=n(p.insulation)?'+'+n(p.insulation):'';
   const two=(a,b,j)=>n(a)&&n(b)?n(a)+j+n(b):n(a);
   const sz=p.mainPipeOD?two(p.mainPipeOD,p.branchPipeOD||p.stubPipeOD,'x')+ins : p.trunnionPipeOD?two(p.trunnionPipeOD,p.bendPipeOD,' on ')+ins
@@ -13864,7 +14191,7 @@ function form(kind, presetParams, je){
     : `<div class="genwrap"><div class="prob" id="probbox" hidden></div><div class="actrow">
       <button class="btn primary" id="genBtn">${IC.print}<span class="gl">Generate printable PDF</span><span class="gs">Generate PDF</span></button>
       <button class="btn ghost" id="shareBtn">${IC.share}<span>Share</span></button>
-      <button class="btn ghost" id="dxfBtn"${CNC?'':' title="DXF is part of Workshop"'}>${CNC?IC.dxf:IC.lock}<span>DXF</span>${CNC?'':'<span class="ptag ws">Workshop</span>'}</button>
+      ${dxfDoor()?`<button class="btn ghost" id="dxfBtn"${CNC?'':' title="DXF is part of Workshop"'}>${CNC?IC.dxf:IC.lock}<span>DXF</span>${CNC?'':'<span class="ptag ws">Workshop</span>'}</button>`:''}
       <button class="btn ghost" id="jobBtn"${PRO?'':' title="Jobs are part of Pro"'}>${PRO?IC.job:IC.lock}<span>+ Job</span>${PRO?'':'<span class="ptag">Pro</span>'}</button>
       ${desk?`<button type="button" class="tb sq" id="pvRot" aria-label="Turn the pattern" title="Turn the pattern">${IC.turn}</button>${zoomHtml}`:''}
     </div>${store.get('cm_seen_scale',false)?'<div class="scalecap">'+SCALECAP+'</div>':''}</div>`;
@@ -13896,7 +14223,7 @@ function form(kind, presetParams, je){
     +`</div>`:'';
   if(seamF) html+=`<div class="card diagcard">${seamRows}${noDiag(fieldHTML(seamF,s,abcdF?fieldHTML(abcdF,s):''))}${hand2Html}${kind==='bendonbend'?'<div class="hint" id="dbseam" style="text-align:center;margin-top:8px"></div>':''}</div>`;
   else if(!boxHero&&!T3B[kind]) html+=`<div class="card diagcard" style="display:flex;justify-content:center;padding:10px"><div id="fitdiag"></div></div>`;
-  if(locked) html+=`<div class="hint">Free shows the fitting in 3D with the basic sizes. Pro unlocks the flat 1:1 pattern, the mark-out figures, the printable PDF and Jobs. DXF for a CNC table is part of Workshop.</div>`;
+  if(locked) html+=`<div class="hint">Free shows the fitting in 3D with the basic sizes. Pro unlocks the flat 1:1 pattern, the mark-out figures, the printable PDF and Jobs.${WS_QUIET?'':' DXF for a CNC table is part of Workshop.'}</div>`;
   if(!locked) html+=`<details class="fitnote" id="mkwrap" hidden><summary>Mark out by hand — no printer</summary><div id="mkbody"></div></details>`;
   if(fit.note) html+=`<details class="fitnote"><summary>How this fitting works</summary><div>${fit.note}</div></details>`;
   if(wide) html+=`</div>${desk?'<div class="coldrag" title="Drag to resize the inputs"></div>':''}<div class="pane-pv pv-stick">`;
@@ -14214,7 +14541,7 @@ function form(kind, presetParams, je){
     const gb=document.getElementById('genBtn'); if(!gb) return;
     gb.classList.add('plotting');
 
-    setTimeout(()=>{ try{ const d=buildDoc(); saveOut(d.out.doc.output('blob'), d.name); toast(d.msg+' · sent to your downloads'); }
+    setTimeout(()=>{ try{ const d=buildDoc(); saveOut(d.out.doc.output('blob'), d.name); toast(d.msg+(IOS?' · choose Print or Save to Files':' · sent to your downloads')); }
       catch(e){ setProblem(e.message||'That will not make a pattern.'); toast(e.message); }
       finally{ setTimeout(()=>gb.classList.remove('plotting'),350); } },80); };
   async function shareIt(btn){
@@ -14227,8 +14554,8 @@ function form(kind, presetParams, je){
       if(navigator.canShare && navigator.canShare({files:[file]})){
         try{ await navigator.share({files:[file], title:BRAND.name+' template'}); }
         catch(e){ if(e&&e.name==='AbortError') return;
-          saveOut(d.out.doc.output('blob'), d.name); toast('Share failed ('+((e&&e.name)||'error')+') — saved the PDF instead.'); } }
-      else { saveOut(d.out.doc.output('blob'), d.name); toast('This browser cannot share files — saved the PDF instead.'); }
+          saveOut(d.out.doc.output('blob'), d.name); toast('Share failed ('+((e&&e.name)||'error')+') — '+(IOS?'opened the save sheet instead.':'saved the PDF instead.')); } }
+      else { saveOut(d.out.doc.output('blob'), d.name); toast(IOS?'Sharing is not available here — opened the save sheet instead.':'This browser cannot share files — saved the PDF instead.'); }
     } finally { setTimeout(()=>btn.classList.remove('plotting'),350); } }
   const sb=document.getElementById('shareBtn'); if(sb) sb.onclick=()=>{
     if(busy()||!preflight()) return;
@@ -14686,11 +15013,11 @@ function setSnap(kind,params){ const seen={}, real=SET, st=F[kind]?jobState(kind
   SET=new Proxy(real,{get:(t,k)=>{ if(PATSET.indexOf(k)>=0) seen[k]=1; return t[k]; }});
   try{ r=itemBuild(kind,params,st); }finally{ SET=real; }
   const set={}; PATSET.forEach(k=>{ if(seen[k]) set[k]=SET[k]; });
-  return Object.assign({ver:'4.88.0', set}, r&&r.ps?{fp:FP.cutPrint(r.ps)[0]}:{}); }
+  return Object.assign({ver:'4.89.0', set}, r&&r.ps?{fp:FP.cutPrint(r.ps)[0]}:{}); }
 function itemCheck(it){ const out={diff:[], moved:false}; if(!it||!F[it.kind]) return out;
   const now=realSet(), key=r=>r.ps?FP.cutPrint(r.ps).join(' '):'x '+r.err, snap=itSet(it);
   const saved=withSet(snap,()=>itemBuild(it.kind,it.params)); if(!saved.ps) return out;
-  if(it.fp&&it.ver!=='4.88.0'&&FP.cutPrint(saved.ps)[0]!==it.fp) out.moved=true;
+  if(it.fp&&it.ver!=='4.89.0'&&FP.cutPrint(saved.ps)[0]!==it.fp) out.moved=true;
   const was=key(saved);
   Object.keys(snap).concat(Object.keys(SNAPWAS).filter(k=>!(k in snap))).forEach(k=>{ if(now[k]===snapVal(snap,k)) return;
     if(key(withSet(Object.assign({},snap,{[k]:now[k]}),()=>itemBuild(it.kind,it.params)))!==was) out.diff.push(k); });
@@ -14786,8 +15113,8 @@ function jobDetail(id){
     <div class="jt"><div class="nm">${esc(it.name)}</div><div class="meta">${esc(describe(it))}${it.note?' · '+esc(it.note):''}</div></div>
     <div class="qty"><button type="button" data-q="-1" data-qi="${i}" aria-label="One fewer">${UIC.minus}</button><span>${it.qty||1}</span><button type="button" data-q="1" data-qi="${i}" aria-label="One more">${UIC.plus}</button></div>
     <button type="button" class="more" data-mi="${i}" aria-label="More for ${esc(it.name)}">${UIC.more}</button></div>`).join('')}</div>
-    <div class="hint" style="text-align:left;margin:8px 4px 0">Tap a fitting to open it with its saved sizes. − / + is how many of it the job needs (each pattern prints once, marked ×N; the DXF lays every copy out on sheets).</div>
-    <div class="stickact two"><button type="button" class="btn primary" id="jobPdf">${UIC.print}Print job</button><button type="button" class="btn" id="jobDxf" title="Every piece of the job, nested on sheets for the table${CNC?'':' - part of Workshop'}">DXF${CNC?'':PRO?' · Workshop':' · Pro'}</button></div>`;
+    <div class="hint" style="text-align:left;margin:8px 4px 0">Tap a fitting to open it with its saved sizes. − / + is how many of it the job needs (each pattern prints once, marked ×N${dxfDoor()?'; the DXF lays every copy out on sheets':''}).</div>
+    <div class="stickact two"><button type="button" class="btn primary" id="jobPdf">${UIC.print}Print job</button>${dxfDoor()?`<button type="button" class="btn" id="jobDxf" title="Every piece of the job, nested on sheets for the table${CNC?'':' - part of Workshop'}">DXF${CNC?'':PRO?' · Workshop':' · Pro'}</button>`:''}</div>`;
   app.querySelectorAll('[data-i]').forEach(r=>{ r.onclick=e=>{ if(e.target.closest('.qty,.more')) return;
     const it=job.items[+r.dataset.i]; if(!F[it.kind]){ toast('That fitting is no longer in the app - it was saved by an older version.'); return; }
     navPush(); TAB='fit'; syncTabs(); repage(()=>form(it.kind, it.params, {kind:it.kind, jobId:job.id, index:+r.dataset.i})); };
@@ -14836,7 +15163,7 @@ function jobDetail(id){
       const out=FP.makeKitPDF(window.jspdf.jsPDF, pats, Object.assign(printOpts(),{title:t, leftOut:bad.map(b=>b.it.name+((b.it.qty||1)>1?' ×'+b.it.qty:'')+' will not build: '+b.err)}));
       saveOut(out.doc.output('blob'), t+'.pdf');
       toast('Job pack — '+out.pieces+' pattern'+(out.pieces===1?'':'s')+' · '+pagesTxt(out)+(bad.length?' · '+bad.length+' left out':'')); }); }));
-  document.getElementById('jobDxf').onclick=()=>{ if(!dxfGate()) return; reprint(job.items,'cut',jobCut); };
+  { const jd=document.getElementById('jobDxf'); if(jd) jd.onclick=()=>{ if(!dxfGate()) return; reprint(job.items,'cut',jobCut); }; }
   const jobCut=today=>{
     const parts=[], bad=[]; let left=0;
     for(const it of job.items){ const r=itemKit(it,today); if(r.err){ bad.push({it, err:r.err}); continue; }
@@ -14872,7 +15199,7 @@ function settingsPage(){
     grp('Paper &amp; printing')+`<div class="slist">`
     +row('Paper','Templates always print black on white, whatever the theme.',segHTML('sPage',SET.page,[['a3','A3'],['a4','A4'],['letter','Letter'],['legal','Legal'],['tabloid','Tabloid']]))
     +row('Company name on templates',PRO?'Printed on every sheet.':'Part of Pro.',`<input id="sBrand" class="txt" value="${esc(SET.brand||'')}" placeholder="e.g. Your Company Ltd" data-nm="Company name"${PRO?'':' disabled'}>`,'sBrand')
-    +row('Sheet size','The sheet your table cuts from - the DXF lays out on it and the preview counts pieces per sheet.',`${num('sSW',SET.sheetW,'Sheet width',false,'sm')}<span class="times">×</span>${num('sSH',SET.sheetH,'Sheet height',false,'sm')}`)
+    +row('Sheet size',dxfDoor()?'The sheet your table cuts from - the DXF lays out on it and the preview counts pieces per sheet.':'The sheet you cut from - the preview counts pieces per sheet.',`${num('sSW',SET.sheetW,'Sheet width',false,'sm')}<span class="times">×</span>${num('sSH',SET.sheetH,'Sheet height',false,'sm')}`)
     +row('Print-at-100% reminder',seen?'Shown once, then a line under Generate.':'Shows before your first print.',seen?'<button type="button" class="btn" id="sScaleRe">Show it again</button>':'<span class="stchip">On</span>')
     +`</div>`
     +grp('Sizes')+`<div class="slist">`
@@ -14894,15 +15221,17 @@ function settingsPage(){
     +row('Preview info','Basic shows Ø and circumference; detailed adds mitre angles, ordinates, area and sheets.',segHTML('sDetail',SET.detail?1:0,[[0,'Basic'],[1,'Detailed']]),null,'wideonly')
     +`</div>`
     +grp('Pro &amp; licence')+`<div class="slist">`
-    +(PRO?`<div class="srow"><div class="sl"><span class="okline">${UIC.check}${BRAND.name} ${CNC?'Pro + Workshop (DXF)':'Pro'} is active</span><span class="sh">${CNC?'All fittings, DXF, Jobs and branding on this device.':'All fittings, printable PDFs, Jobs and branding on this device. DXF is part of Workshop.'}${seatTxt?' '+seatTxt:''}${lic?' '+lic:''}</span></div><div class="sc">${lic?'<button type="button" class="btn" id="sLicChk">Check now</button>':''}</div></div>`
-        :row(BRAND.name+' Free',(sv?seatsMsg(sv)+' ':'')+(pw?pendMsg(0)+' ':'')+'Free keeps '+freeList()+'. A Pro code unlocks every other fitting, printable PDFs and Jobs on this device; DXF is part of Workshop.',`${sv||pw?'<button type="button" class="btn" id="sLicChk">Check now</button>':''}<button type="button" class="btn primary" id="sUp">Go Pro</button>`))
+    +(PRO?`<div class="srow"><div class="sl"><span class="okline">${UIC.check}${BRAND.name} ${CNC?'Pro + Workshop (DXF)':'Pro'} is active</span><span class="sh">${CNC?'All fittings, DXF, Jobs and branding on this device.':'All fittings, printable PDFs, Jobs and branding on this device.'+(WS_QUIET?'':' DXF is part of Workshop.')}${seatTxt?' '+seatTxt:''}${lic?' '+lic:''}</span></div><div class="sc">${lic?'<button type="button" class="btn" id="sLicChk">Check now</button>':''}</div></div>`
+        :row(BRAND.name+' Free',(sv?seatsMsg(sv)+' ':'')+(pw?pendMsg(0)+' ':'')+'Free keeps '+freeList()+'. '+(IOS?'Pro unlocks':'A Pro code unlocks')+' every other fitting, printable PDFs and Jobs on this device'+(WS_QUIET?'.':'; DXF is part of Workshop.'),`${sv||pw?'<button type="button" class="btn" id="sLicChk">Check now</button>':''}<button type="button" class="btn primary" id="sUp">Go Pro</button>`))
     +`</div>`
     +grp('Backup')+`<div class="slist">`
     +row('Jobs, settings and licence','Keep a copy off the phone — a lost or wiped phone takes its jobs with it.','<button type="button" class="btn" id="sExport">Export</button><button type="button" class="btn" id="sImport">Restore</button>')
     +`</div><input type="file" id="sImportFile" accept=".json,application/json" class="hide">`
     +grp('About')+`<div class="slist">`
-    +row('Version','',`<span class="val">v4.88.0</span>`,null,'kv')
+    +row('Version','',`<span class="val">v4.89.0</span>`,null,'kv')
     +(SITE_URL?row('Website','',`<a href="${SITE_URL}" target="_blank" rel="noopener">${BRAND.site}</a>`,null,'kv'):'')
+    +(LEGAL_PRIVACY?row('Privacy','',`<a href="${LEGAL_PRIVACY}" target="_blank" rel="noopener">Privacy policy</a>`,null,'kv'):'')
+    +(LEGAL_TERMS?row('Terms of Use','',`<a href="${LEGAL_TERMS}" target="_blank" rel="noopener">Apple standard EULA</a>`,null,'kv'):'')
     +(BRAND.email?row('Support','',`<a href="mailto:${BRAND.email}">${BRAND.email}</a>`,null,'kv'):'')
     +(STORE||isNative()||navigator.standalone===true||matchMedia('(display-mode: standalone)').matches?''
       :window._installEvt?row('Install on this device','',`<button type="button" class="btn" id="sInstall">${UIC.download}Install</button>`)
@@ -14952,7 +15281,7 @@ function settingsPage(){
   { const ib=document.getElementById('sInstall'); if(ib) ib.onclick=async()=>{ const ev=window._installEvt; if(!ev) return;
     ev.prompt(); const r=await ev.userChoice; if(r.outcome==='accepted'){ toast('Installing - check your home screen.'); window._installEvt=null; const sr=ib.closest('.srow'); if(sr) sr.remove(); } }; }
   document.getElementById('sExport').onclick=()=>{
-    const data={app:BRAND.name,ver:'4.88.0',exported:new Date().toISOString(),settings:realSet(),jobs:JOBS,pro:PRO,proExp:store.get('cm_pro_exp',null),proCode:store.get('cm_pro_code',null)};
+    const data={app:BRAND.name,ver:'4.89.0',exported:new Date().toISOString(),settings:realSet(),jobs:JOBS,pro:PRO,proExp:store.get('cm_pro_exp',null),proCode:store.get('cm_pro_code',null)};
     const blob=new Blob([JSON.stringify(data,null,1)],{type:'application/json'});
     saveOut(blob, BRAND.name+'_backup_'+new Date().toISOString().slice(0,10)+'.json');
     toast('Backup saved - keep a copy off the phone.'); };
@@ -14975,7 +15304,7 @@ function settingsPage(){
             PRO = OWNER || proFromCode() || proFromStore();
             if(!PRO) proMsg=' - '+pendMsg(0);
             syncCNC(); renderPro(); refreshLicence(true); }
-          else proMsg = r ? ' - the Pro code in it has expired' : ' - enter your Pro code under Settings to unlock Pro'; }
+          else proMsg = r ? ' - the Pro code in it has expired' : (IOS ? ' - tap Go Pro, then Restore a purchase' : ' - enter your Pro code under Settings to unlock Pro'); }
         ORDER.forEach(k=>{ if(!states[k].__touched) states[k]=freshState(k); });
         toast('Backup restored'+proMsg); repage(settingsPage);
       }catch(e){ toast('That file isn’t a '+BRAND.name+' backup'); } }); };
