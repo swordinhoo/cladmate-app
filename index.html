@@ -2737,6 +2737,18 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
     if (Math.abs(d) < phi0 + 1e-4) seam = norm(psiFlat0 + (d < 0 ? -1 : 1) * (phi0 + 1e-4));
     return { psiSeam: seam, psiFlat: seam + norm(psiFlat0 - seam) };
   }
+  function _flatDeg(p) {
+    const d = p.recessDeg;
+    if (d != null && d !== '' && isFinite(+d)) return ((+d % 360) + 360) % 360;
+    const o = p.recessAt || 'back';
+    return o === 'throat' ? 0 : o === 'side' ? 90 : 180;
+  }
+  function _flatWord(deg) {
+    if (deg === 0) return 'throat'; if (deg === 90) return 'side'; if (deg === 180) return 'back';
+    const n = deg / 30 + 1; return Math.abs(n - Math.round(n)) < 1e-6 ? 'point ' + Math.round(n) : deg.toFixed(0) + '° from the throat';
+  }
+  const _flatOn = w => (/^point|°/.test(w) ? 'at ' : 'on the ') + w;
+  const _rad = deg => deg === 0 ? 0 : deg === 90 ? Math.PI / 2 : deg === 180 ? Math.PI : deg * Math.PI / 180;
 
   function flatElbow(p) {
     if (!(p.bendDeg > 0 && p.bendDeg < 180)) throw new Error('Bend angle must be more than 0° and less than 180°.');
@@ -2757,8 +2769,8 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
     const minLen   = p.minLen != null ? p.minLen : 25;
     const swE      = p.swage || 0;
     const ND       = _nd(p.nDiv, 12);
-    const orient   = p.recessAt || 'back';
-    const psiFlat0 = orient === 'throat' ? 0 : orient === 'side' ? Math.PI / 2 : Math.PI;
+    const fDeg     = _flatDeg(p), orient = _flatWord(fDeg);
+    const psiFlat0 = _rad(fDeg);
     const { psiSeam, psiFlat } = _dSeam(psiFlat0, phi0, p.seamFromThroat);
     const hAt      = psi => minLen + Am * (1 - Math.cos(psi));
 
@@ -2788,8 +2800,8 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
     const rnd = v => Math.round(v), where = orient;
     return { kind: 'flatelbow', title: `${p.bendDeg}° Flat-sided Elbow  -  1:1 Template`,
       meta: [ (p.insulation || 0) === 0
-                ? `Cladding Ø ${cladOD.toFixed(0)} mm  with a ${rnd(RD)} mm flat (recess on the ${where})`
-                : `Pipe ${p.pipeOD} + insulation ${p.insulation} = cladding Ø ${cladOD.toFixed(0)} mm  ·  ${rnd(RD)} mm flat on the ${where}`,
+                ? `Cladding Ø ${cladOD.toFixed(0)} mm  with a ${rnd(RD)} mm flat (recess ${_flatOn(where)})`
+                : `Pipe ${p.pipeOD} + insulation ${p.insulation} = cladding Ø ${cladOD.toFixed(0)} mm  ·  ${rnd(RD)} mm flat ${_flatOn(where)}`,
               `Flat length ${rnd(flatLen)} mm  ·  developed girth ${rnd(girth)} mm  (a round wrap would be ${rnd(fullCirc)} mm)`,
               `Bend ${p.bendDeg}°  ${pieces}-piece  mitre half-angle ${(alpha * 180 / Math.PI).toFixed(1)}°  ·  lap ${p.lapTotal} (${lapEach} each end)  swage ${swE} mm  min length ${minLen} mm`,
               `Roll the two seam edges onto the round part; the two dashed folds are the edges of the flat.  CUT ${pieces} OFF` ],
@@ -2805,8 +2817,8 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
   function flatElbowKit(p) {
     const el = flatElbow(p), h = +p.transLen || 0;
     if (!(h > 0)) return [el];
-    const r = el.calc.cladOD / 2, phi0 = el.calc.phi0 * Math.PI / 180, orient = p.recessAt || 'back';
-    const psiFlat0 = orient === 'throat' ? 0 : orient === 'side' ? Math.PI / 2 : Math.PI;
+    const r = el.calc.cladOD / 2, phi0 = el.calc.phi0 * Math.PI / 180, fDeg = _flatDeg(p), orient = _flatWord(fDeg);
+    const psiFlat0 = _rad(fDeg);
     const { psiSeam, psiFlat } = _dSeam(psiFlat0, phi0, p.seamFromThroat);
     const q = Object.assign({}, p, { depth: p.recessDepth, flatSeamAt: 2 * Math.PI - (psiFlat - psiSeam) });
     const G = _flatGeom(q), sw = +p.swage || 0, T = _flatTransition(G, q, h, sw);
@@ -2837,8 +2849,8 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
     const { lapA, lapB, ho } = _allow(p), lapEach = (lapA + lapB) / 2;
     const ND = _nd(p.nDiv, 12);
     const mid = (kind === 'mid');
-    const orient   = p.recessAt || 'back';
-    const psiFlat0 = orient === 'throat' ? 0 : orient === 'side' ? Math.PI / 2 : Math.PI;
+    const fDeg     = _flatDeg(p), orient = _flatWord(fDeg);
+    const psiFlat0 = _rad(fDeg);
     const { psiSeam, psiFlat } = _dSeam(psiFlat0, phi0, p.seamFromThroat);
     const hAt   = phi => C - A * Math.cos(phi);
 
@@ -2880,8 +2892,8 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
     return { kind: 'flatlobster',
       title: mid ? 'Flat-sided Bend  -  Middle Gore 1:1' : 'Flat-sided Bend  -  Starter / Finisher Gore 1:1',
       meta: [
-        (p.insulation || 0) === 0 ? `Cladding Ø ${cladOD.toFixed(0)} mm  with a ${rnd(RD)} mm flat on the ${where}`
-                                  : `Pipe ${p.pipeOD} + insulation ${p.insulation} = cladding Ø ${cladOD.toFixed(0)} mm  ·  ${rnd(RD)} mm flat on the ${where}`,
+        (p.insulation || 0) === 0 ? `Cladding Ø ${cladOD.toFixed(0)} mm  with a ${rnd(RD)} mm flat ${_flatOn(where)}`
+                                  : `Pipe ${p.pipeOD} + insulation ${p.insulation} = cladding Ø ${cladOD.toFixed(0)} mm  ·  ${rnd(RD)} mm flat ${_flatOn(where)}`,
         `Bend ${p.bendDeg}°  ${N} segments = 2 half-end gores + ${nMid} middle gore${nMid === 1 ? '' : 's'}   centre radius ${p.centreRadius} mm`,
         `Flat length ${rnd(flatLen)} mm  ·  developed girth ${rnd(girth)} mm  (round wrap ${rnd(fullCirc)} mm)  ·  loss to the flat ${rnd(loss)} mm`,
         mid ? `MIDDLE gore - wavy both edges, flat panel on the back, cut ${nMid} off.  Mitre half-angle ${(g * 180 / Math.PI).toFixed(2)}°  lap ${p.lapTotal} (${lapEach} each end)  swage ${p.jointAllow || 0} mm`
@@ -2906,11 +2918,11 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
     const N = Math.max(1, Math.round(p.segments)), g = (p.bendDeg * Math.PI / 180) / (2 * N), A = r * Math.tan(g);
     const C0 = p.centreRadius * g;
     _throatCheck(+p.centreRadius, r, p.bendDeg, N, p.jointAllow || 0);
-    const phi0 = Math.acos((r - RD) / r), orient = p.recessAt || 'back';
-    const psiFlat0 = orient === 'throat' ? 0 : orient === 'side' ? Math.PI / 2 : Math.PI;
+    const phi0 = Math.acos((r - RD) / r), fDeg = _flatDeg(p), orient = _flatWord(fDeg);
+    const psiFlat0 = _rad(fDeg);
     const { psiSeam, psiFlat } = _dSeam(psiFlat0, phi0, p.seamFromThroat);
     const flatLen = 2 * r * Math.sin(phi0), girthF = r * (2 * Math.PI - 2 * phi0) + flatLen;
-    return { cladOD, r, RD, N, g, A, C0, phi0, orient, psiSeam, psiFlat, flatLen, girthF };
+    return { cladOD, r, RD, N, g, A, C0, phi0, orient, fDeg, psiSeam, psiFlat, flatLen, girthF };
   }
   const _fbZ = (G, pl) => pl === 'up' ? x => G.C0 - G.A * x / G.r : pl === 'dn' ? x => -(G.C0 - G.A * x / G.r)
     : pl && typeof pl === 'object' ? (x, y) => pl.c + pl.ax * x + pl.ay * y : () => 0;
@@ -3016,11 +3028,11 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
   function _fbKit(p) {
     const G = _fbGeom(p), P = _fbPlan(p, G.N), rnd = v => Math.round(v), where = G.orient;
     const count = {}; P.pieces.forEach(q => { count[q.key] = (count[q.key] || 0) + 1; });
-    const sideNote = n => n > 1 && where === 'side' ? ' - ' + Math.ceil(n / 2) + ' as printed, ' + Math.floor(n / 2) + ' turned over (the flat is on one side)' : '';
+    const sideNote = n => n > 1 && G.fDeg % 180 !== 0 ? ' - ' + Math.ceil(n / 2) + ' as printed, ' + Math.floor(n / 2) + ' turned over (the flat is on one side)' : '';
     const runTxt = P.run === 'whole' ? 'flat the whole back, starter and finisher back out to round at the straight'
       : 'flat on gore' + (P.a === P.b ? ' ' + P.a : 's ' + P.a + ' to ' + P.b) + ' (1 = the first middle gore), round to flat ' + (P.self ? 'in the flat gores, made in halves' : 'in the gores either side');
-    const head = [(p.insulation || 0) === 0 ? `Cladding Ø ${G.cladOD.toFixed(0)} mm  with a ${rnd(G.RD)} mm flat on the ${where}`
-                                            : `Pipe ${p.pipeOD} + insulation ${p.insulation} = cladding Ø ${G.cladOD.toFixed(0)} mm  ·  ${rnd(G.RD)} mm flat on the ${where}`,
+    const head = [(p.insulation || 0) === 0 ? `Cladding Ø ${G.cladOD.toFixed(0)} mm  with a ${rnd(G.RD)} mm flat ${_flatOn(where)}`
+                                            : `Pipe ${p.pipeOD} + insulation ${p.insulation} = cladding Ø ${G.cladOD.toFixed(0)} mm  ·  ${rnd(G.RD)} mm flat ${_flatOn(where)}`,
       `Bend ${p.bendDeg}°  ${G.N} segments  centre radius ${p.centreRadius} mm  ·  ${runTxt}`,
       `Flat length ${rnd(G.flatLen)} mm  ·  flattened girth ${rnd(G.girthF)} mm  (round ${rnd(Math.PI * G.cladOD)} mm)`];
     const lp = Object.assign({}, p, { seamFromThroat: ((G.psiSeam * 180 / Math.PI) % 360 + 360) % 360, bendHand: 'A', watershed: null });
@@ -3042,7 +3054,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
                   midT: ['Transition Gore (round to flat)', 'TRANSITION gore - round at one mitre, flat at the other: a fan from each corner of the flat to the round edge, the triangle between.' + (n > 1 ? ' The far side of the flat takes the same gore turned end for end.' : '')],
                   halfT: ['Half Gore (round to flat)', 'HALF gore - flat across the middle of the gore (swaged to its other half), round at the mitre: a fan from each corner of the flat, the triangle between.'],
                   halfD: ['Half Gore (flat)', 'HALF gore - flat both edges: swaged to the transition half across the middle of the gore, flat at the mitre. Fold on the two flat lines.'] }[bk];
-      const turned = isF(key) && where === 'side', t0 = w ? w + ' (round to flat)' : T[0], t1 = w ? T[1].replace(/^STARTER \/ FINISHER/, w.toUpperCase()) : T[1];
+      const turned = isF(key) && G.fDeg % 180 !== 0, t0 = w ? w + ' (round to flat)' : T[0], t1 = w ? T[1].replace(/^STARTER \/ FINISHER/, w.toUpperCase()) : T[1];
       const sheet = Object.assign(pc, { kind: 'flatlobster', title: 'Flat-sided Bend  -  ' + t0 + ' 1:1',
         meta: head.concat([t1 + ` Cut ${n}${sideNote(n)}${turned ? ', printed turned over (the flat is on one side)' : ''}.  Swage ${p.jointAllow || 0} on every joint edge, lap ${p.lapTotal} at the seam.`], bk === 'endT' ? xLine(q, true) : []),
         calc: { cladOD: G.cladOD, circ: Math.PI * G.cladOD, flatLen: G.flatLen, girth: G.girthF, girthF: G.girthF, recessDepth: G.RD, edgeA: pc.edgeA, edgeB: pc.edgeB, part: bk, count: n },
@@ -3350,8 +3362,8 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
     const cladOD = _od(p.pipeOD, p.insulation, p.cladGap, 'the pipe size'), r = cladOD / 2, RD = +p.recessDepth;
     if (!isFinite(RD) || RD <= 0) throw new Error('Flat depth must be more than 0.');
     if (RD >= r) throw new Error('The flat is deeper than the middle of the pipe (' + r.toFixed(0) + ') - take the depth down.');
-    const phi0 = Math.acos((r - RD) / r), orient = p.recessAt || 'back';
-    const psiFlat0 = p.flatAtDeg != null ? p.flatAtDeg * Math.PI / 180 : orient === 'throat' ? 0 : orient === 'side' ? Math.PI / 2 : Math.PI;
+    const phi0 = Math.acos((r - RD) / r), fDeg = _flatDeg(p), orient = _flatWord(fDeg);
+    const psiFlat0 = p.flatAtDeg != null ? p.flatAtDeg * Math.PI / 180 : _rad(fDeg);
     const { psiSeam, psiFlat } = _dSeam(psiFlat0, phi0, p.seamFromThroat);
     return { cladOD, r, RD, phi0, orient, psiSeam, psiFlat, flatLen: 2 * r * Math.sin(phi0), girthF: r * (2 * Math.PI - 2 * phi0) + 2 * r * Math.sin(phi0), C0, A };
   }
@@ -3371,7 +3383,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
     const g = Math.atan((B - T) / (4 * r)), A = r * Math.tan(g), sw = p.jointAllow || 0;
     const Gm = _fbMake(p, (B + T) / 4, A), turn = 2 * g * (nM + 1) * 180 / Math.PI, rnd = Math.round;
     const head = [`Welded bend Ø${od.toFixed(0)}, back ${rnd(B)} / throat ${rnd(T)} a segment, ${nM} middle${nM > 1 ? 's' : ''} - turns ${turn.toFixed(1)}°`,
-      `${rnd(Gm.RD)} flat on the ${Gm.orient} the whole bend (flat ${Gm.flatLen.toFixed(1)}, flattened girth ${Gm.girthF.toFixed(1)}); starter and finisher back out to round at the straight`];
+      `${rnd(Gm.RD)} flat ${_flatOn(Gm.orient)} the whole bend (flat ${Gm.flatLen.toFixed(1)}, flattened girth ${Gm.girthF.toFixed(1)}); starter and finisher back out to round at the straight`];
     const tri = 'a fan from each corner of the flat, the flat triangle between - mark the lines and break on them lightly.';
     const kit = [
       _fbNamed(Object.assign({}, Gm, { C0: LA + A }), p, _fbE('perp', false, 0), _fbE('up', true, sw), 'Welded Bend  -  Starter (round to flat) 1:1', 'CUT 1 OFF (starter)',
@@ -3395,7 +3407,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
     const sw = p.jointAllow || 0, rnd = Math.round, D = _fbE;
     const twBot = { c: 0, ax: G1.A / r, ay: 0 }, twTop = { c: L0, ax: -G2.A * Math.cos(th2) / r, ay: -G2.A * Math.sin(th2) / r };
     const head = [`Double bend Ø${G1.cladOD.toFixed(0)}: bend 1 ${p.bendDeg1}° / ${n1} seg / CR ${p.centreRadius1}, bend 2 ${p.bendDeg2}° / ${n2} seg / CR ${p.centreRadius2}, straight between ${+p.midLen || 0}`,
-      `${rnd(G1.RD)} flat on the ${G1.orient} of the first bend, carried through the twist (flat ${G1.flatLen.toFixed(1)}, flattened girth ${G1.girthF.toFixed(1)}); the two outer ends back out to round at the straights`];
+      `${rnd(G1.RD)} flat ${_flatOn(G1.orient)} of the first bend, carried through the twist (flat ${G1.flatLen.toFixed(1)}, flattened girth ${G1.girthF.toFixed(1)}); the two outer ends back out to round at the straights`];
     const tri = 'a fan from each corner of the flat, the flat triangle between - mark the lines and break on them lightly.';
     const sx = Math.max(0, +p.startExtra || 0), fx = Math.max(0, +p.finishExtra || 0), endPl = x => x > 0 ? { c: -x, ax: 0, ay: 0 } : 'perp';
     const xs = x => x > 0 ? `  Extra ${+x.toFixed(1)} mm on the centre line: the straight end sits that much further out.` : '';
@@ -8330,7 +8342,7 @@ addEventListener('error',()=>{ const a=document.getElementById('app'); if(BOOTED
     +'<button type="button" class="btn" id="bfJobs" style="margin-top:8px">Export jobs</button></div>';
   document.getElementById('bfReset').onclick=()=>{ ['cm_settings','cm_sizes','cm_open','cm_drew','cm_recent','cm_desk','cm_sheet'].forEach(k=>{ try{ localStorage.removeItem(k); }catch(e){} }); location.reload(); };
   document.getElementById('bfJobs').onclick=()=>{ let jobs=[]; try{ jobs=JSON.parse(localStorage.getItem('cm_jobs')||'[]'); }catch(e){}
-    saveOut(new Blob([JSON.stringify({app:BRAND.name,ver:'4.89.1',exported:new Date().toISOString(),jobs},null,1)],{type:'application/json'}), BRAND.name+'_jobs_'+new Date().toISOString().slice(0,10)+'.json'); }; });
+    saveOut(new Blob([JSON.stringify({app:BRAND.name,ver:'4.89.2',exported:new Date().toISOString(),jobs},null,1)],{type:'application/json'}), BRAND.name+'_jobs_'+new Date().toISOString().slice(0,10)+'.json'); }; });
 const LOCALE_PAGE=(()=>{ try{ return /-(US|CA|MX|PH)\b/i.test(navigator.language||'') ? 'letter' : 'a3'; }catch(e){ return 'a3'; } })();
 const INCH_PAGE=p=>p==='letter'||p==='legal'||p==='tabloid';
 let SET = Object.assign({ insulation:25, lapTotal:50, holePitch:60, page:LOCALE_PAGE, swage:3, flange:15, nDiv:12, detail:false,
@@ -8786,6 +8798,8 @@ const sego=(k,l,opts)=>({type:'segopt',k,label:l,opts});
 const sel=(k,l,opts)=>({type:'sel',k,label:l,opts});
 const hd=(l,sub)=>({type:'hd',label:l,sub});
 const FAST={type:'seam',k:'seamFromThroat',label:'Fastener / seam position'};
+const recWord=d=>d===0?'on the throat':d===90?'on the side':d===180?'on the back':'at point '+(Math.round(d/30)+1);
+const RECESS=l=>({type:'clock',k:'recessDeg',label:l});
 const SEAM_TEE=['heel','toe'], SEAM_TOE=['toe','heel'], SEAM_CONE=['short side','long side'], seamRef=f=>(f&&f.ref)||['throat','back'];
 const TEE_AT='The heel faces the right-hand end of the main, as pictured.';
 const seamAt=f=>(f&&f.refAt)||'', seamWords=f=>{ const r=seamRef(f); return '1 = '+r[0]+(r[1]?' · 7 = '+r[1]:''); };
@@ -8922,7 +8936,7 @@ const F={
   note:'The bend on a radius too tight for a lobster\'s throat. The BACK half is lobster gores on radius R; the THROAT half is each leg\'s inner half run on to a sharp mitre. Every plate is half the girth plus the overlap each side. Generate prints three patterns: the starter / finisher (straight + half gore, cut 2), the middle gore (cut segments - 1) and the throat (cut 2), whose cheek corner is trimmed to an arc of R + overlap, closed by the laps. Swage from Settings on every joint edge.'},
  weldseg:{name:'Welded Bend',sub:'Sized off the pipe · every piece',icon:I.weldseg,
   defaults:{bendHand:'A',pipeOD:219.1,insulation:25,backLen:294,throatLen:150,midCount:2,endThroatA:100,endThroatB:100,lapTotal:50,holePitch:60,holeEndGap:20,seamFromThroat:90,nDiv:12,recessDepth:0,recessAt:'back'},
-  fields:[pipe('pipeOD','Pipe size'),num('insulation','Insulation (mm)'),{type:'hd',label:'Middle segment',sub:'measured on the cladding'},num('backLen','Back length (mm)'),num('throatLen','Throat length (mm)'),num('midCount','Middle segments in the bend'),{type:'hd',label:'End pieces',sub:'at the throat, joint to the end of the bend'},num('endThroatA','Starter (mm)'),num('endThroatB','Finisher (mm)'),{type:'abcd',k:'bendHand',label:'Bend type — where it sits'},num('recessDepth','Flat depth (mm, 0 = none)'),Object.assign(sego('recessAt','Flat on the',[{v:'back',label:'Back'},{v:'side',label:'Side'},{v:'throat',label:'Throat'}]),{when:s=>+s.recessDepth>0}),FAST],
+  fields:[pipe('pipeOD','Pipe size'),num('insulation','Insulation (mm)'),{type:'hd',label:'Middle segment',sub:'measured on the cladding'},num('backLen','Back length (mm)'),num('throatLen','Throat length (mm)'),num('midCount','Middle segments in the bend'),{type:'hd',label:'End pieces',sub:'at the throat, joint to the end of the bend'},num('endThroatA','Starter (mm)'),num('endThroatB','Finisher (mm)'),{type:'abcd',k:'bendHand',label:'Bend type — where it sits'},num('recessDepth','Flat depth (mm, 0 = none)'),Object.assign(RECESS('Flat position'),{when:s=>+s.recessDepth>0}),FAST],
   build:s=>+s.recessDepth>0?FP.flatWeldBendKit({...s,jointAllow:SET.swage})[1]:FP.weldSegment({...s,jointAllow:SET.swage,watershed:s.bendHand||'A'}),
   kit:s=>+s.recessDepth>0?FP.flatWeldBendKit({...s,jointAllow:SET.swage}):FP.weldBendKit({...s,jointAllow:SET.swage,watershed:s.bendHand||'A'}),
   mini:c=>['Ø '+fmtDim(c.cladOD),'Back '+fmtDim(c.backLen)+' · throat '+fmtDim(c.throatLen),'Turns '+(c.turn||c.segDeg).toFixed(0)+'°'],
@@ -8990,7 +9004,7 @@ const F={
   note:'A straight with a flat pressed into one side - the flat is the chord at that depth, and the girth comes down by the arc it replaces. Fold on the two marked lines. For a flat that runs in and out of the round, use Flattening.'},
  flatelbow:{name:'Flat-sided Elbow',sub:'D-section · 2-piece',icon:I.elbow,
   defaults:{pipeOD:168.3,insulation:25,recessDepth:40,recessAt:'back',bendDeg:90,pieces:2,lapTotal:50,holePitch:50,holeEndGap:20,minLen:25,seamFromThroat:90,nDiv:12,transLen:0},
-  fields:[pipe('pipeOD','Pipe size'),num('insulation','Insulation (mm)'),num('recessDepth','Recess depth (mm)'),sego('recessAt','Recess on',[{v:'back',label:'Back / top'},{v:'side',label:'Side'},{v:'throat',label:'Throat'}]),num('bendDeg','Bend angle (°)',0.1),num('minLen','Min piece length (mm)'),num('transLen','Transition to round (mm, 0 = none)'),FAST],
+  fields:[pipe('pipeOD','Pipe size'),num('insulation','Insulation (mm)'),num('recessDepth','Recess depth (mm)'),RECESS('Recess position'),num('bendDeg','Bend angle (°)',0.1),num('minLen','Min piece length (mm)'),num('transLen','Transition to round (mm, 0 = none)'),FAST],
   build:s=>FP.flatElbow({...s,pieces:2,swage:SET.swage}),
   kit:s=>FP.flatElbowKit({...s,pieces:2,swage:SET.swage}),
   mini:c=>['Ø '+fmtDim(c.cladOD),'Flat '+c.flatLen.toFixed(0),'Girth '+c.girth.toFixed(0)],
@@ -8998,7 +9012,7 @@ const F={
   note:'A round elbow with one face pressed flat (recess on the back). Generate prints the full 1:1 D-section wrap - the round part keeps the mitre wave, the flat develops to a straight-topped panel between the two dashed crease folds. Roll the seam edges onto the round part. CUT 2 OFF.'},
  flatlobster:{name:'Flat-sided Bend',sub:'D-section · segmented',icon:I.lob,
   defaults:{pipeOD:168.3,insulation:25,recessDepth:40,recessAt:'back',centreRadius:229,bendDeg:90,segments:4,startExtra:0,finishExtra:0,jointAllow:3,lapTotal:50,holePitch:60,holeEndGap:20,seamFromThroat:90,nDiv:12,flatRun:'whole',flatFrom:1,flatTo:1,fansIn:'next'},
-  fields:[pipe('pipeOD','Pipe size'),num('insulation','Insulation (mm)'),num('recessDepth','Recess depth (mm)'),sego('recessAt','Recess on',[{v:'back',label:'Back / top'},{v:'side',label:'Side'},{v:'throat',label:'Throat'}]),{type:'crad',k:'centreRadius',label:'Centre radius'},num('bendDeg','Bend angle (°)',0.1),Object.assign(num('segments','Segments (4 = 3 middles + 2 half gores)'),{whole:1}),num('startExtra','Starter extra (mm)'),num('finishExtra','Finisher extra (mm)'),
+  fields:[pipe('pipeOD','Pipe size'),num('insulation','Insulation (mm)'),num('recessDepth','Recess depth (mm)'),RECESS('Recess position'),{type:'crad',k:'centreRadius',label:'Centre radius'},num('bendDeg','Bend angle (°)',0.1),Object.assign(num('segments','Segments (4 = 3 middles + 2 half gores)'),{whole:1}),num('startExtra','Starter extra (mm)'),num('finishExtra','Finisher extra (mm)'),
     Object.assign(sego('flatRun','Flat runs',[{v:'whole',label:'Whole bend'},{v:'part',label:'Part of it'}]),{reflow:1}),
     Object.assign(num('flatFrom','Flat from gore (1 = first middle)'),{when:s=>s.flatRun==='part'}),
     Object.assign(num('flatTo','Flat to gore'),{when:s=>s.flatRun==='part'}),
@@ -9019,7 +9033,7 @@ const F={
     Object.assign(num('ctrLen','Centre to centre (mm, where the centre lines meet)'),{opt:1,when:s=>s.ctrLen!=null}),
     num('midLen','Weld to weld (mm, the straight between)'),
     Object.assign(num('twist','Twist (°, ± flips)'),{neg:1,onpv:1}),
-    num('recessDepth','Flat depth (mm, 0 = none)'),Object.assign(sego('recessAt','Flat on the',[{v:'back',label:'Back'},{v:'side',label:'Side'},{v:'throat',label:'Throat'}]),{when:s=>+s.recessDepth>0}),
+    num('recessDepth','Flat depth (mm, 0 = none)'),Object.assign(RECESS('Flat position'),{when:s=>+s.recessDepth>0}),
     {type:'seam',k:'seamFromThroat',label:'Fastener / seam position',noHand:true}],
   sync:dbLenSync,
   build:s=>{ dbShort(s); return +s.recessDepth>0?dbFlatKit(s).find(p=>/Twister/.test(p.title)):FP.bendOnBend({...s,direction:dirOf(s),jointAllow:SET.swage}); },
@@ -9665,7 +9679,7 @@ const NALL=new Set(GROUPS.flatMap(g=>g.k).concat(VARIANTS.flatMap(v=>v.members.m
 function varGroupOf(kind){ const g=VARIANTS.find(v=>v.members.some(m=>m[0]===kind)); return g?{label:g.label,opts:g.members.map(m=>({k:m[0],label:m[1]}))}:null; }
 function dbFlatKit(s){ const hand=s.bendHand==='B'||s.bendHand==='C';
   const seamE=hand?((360-(s.seamFromThroat||0))%360):((s.seamFromThroat||0)%360), twistE=hand?-(s.twist||0):(s.twist||0);
-  const th2=(dirOf(s)==='same'?0:180)+twistE, fa={back:180,side:90,throat:0}[s.recessAt||'back'];
+  const th2=(dirOf(s)==='same'?0:180)+twistE, fa=recDeg(s);
   return FP.flatDoubleBendKit({...s,seamFromThroat:seamE,th2Deg:th2,flatAtDeg:hand?(360-fa)%360:fa,jointAllow:SET.swage}); }
 function dbTake(s){ const t=(cr,deg)=>(+cr)*Math.tan((+deg)*Math.PI/360), a1=+s.bendDeg1, a2=+s.bendDeg2;
   if(!(a1>0&&a1<179.5&&a2>0&&a2<179.5)) return null;
@@ -10478,6 +10492,7 @@ function diagDouble(st){
 }
 
 const T3VIEW={};
+function recDeg(s){ const d=s.recessDeg; return (d!=null&&d!==''&&isFinite(+d))?((+d%360)+360)%360:({back:180,side:90,throat:0}[s.recessAt||'back']); }
 const T3N=64;
 
 function t3stations(rows3){
@@ -10699,7 +10714,7 @@ function t3bendonbend(s){
   const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
   const rotAx=(p,ax,an)=>{const c=Math.cos(an),sn=Math.sin(an),k=nrm(ax);
     return add(add(mul(p,c),mul(crs(k,p),sn)),mul(k,dot(k,p)*(1-c)));};
-  const FD=Math.max(0,Math.min(r*0.95,+s.recessDepth||0)), FA=({back:180,side:90,throat:0}[s.recessAt||'back'])*mir*Math.PI/180;
+  const FD=Math.max(0,Math.min(r*0.95,+s.recessDepth||0)), FA=recDeg(s)*mir*Math.PI/180;
   const ring=(c,rad,side,psi0,rnd)=>{ const out=[], fa=FA+psi0-seamR, nu=Math.cos(fa), nv=Math.sin(fa), cc=r-FD;
     for(let i=0;i<=T3N;i++){ const ps=psi0+2*Math.PI*i/T3N; let u=r*Math.cos(ps), v=r*Math.sin(ps);
       if(FD>0&&!rnd){ const d=u*nu+v*nv; if(d>cc){ u-=(d-cc)*nu; v-=(d-cc)*nv; } }
@@ -11054,7 +11069,8 @@ function t3cutTube(prof,org,ax,e1,e2,tEnd,planes,keepPos){
 const t3unit=v=>{ const l=Math.hypot(v[0],v[1],v[2])||1; return [v[0]/l,v[1]/l,v[2]/l]; };
 function t3dProfile(r,d,at,seam,N){ const out=[], c=r-d;
   for(let i=0;i<=N;i++){ const a=seam+2*Math.PI*i/N; let u=r*Math.cos(a), v=r*Math.sin(a);
-    if(at==='throat'&&u>c) u=c; else if(at==='side'&&v>c) v=c; else if(at!=='throat'&&at!=='side'&&u<-c) u=-c;
+    if(at===0){ if(u>c) u=c; } else if(at===90){ if(v>c) v=c; } else if(at===180){ if(u<-c) u=-c; }
+    else { const A=at*Math.PI/180, nu=Math.cos(A), nv=Math.sin(A), w=u*nu+v*nv; if(w>c){ u-=(w-c)*nu; v-=(w-c)*nv; } }
     out.push([u,v]); } return out; }
 function t3ybranch(s){
   const r=Math.max(1,((+s.pipeOD||219.1)+2*(+s.insulation||0))/2), A=Math.max(10,Math.min(80,+s.branchAngle||45))*Math.PI/180;
@@ -11074,7 +11090,7 @@ function t3witcheshat(s){
 function t3flatelbow(s){
   const r=Math.max(1,((+s.pipeOD||168.3)+2*(+s.insulation||0))/2), d=Math.max(0,Math.min(r*0.9,+s.recessDepth||0));
   const A=Math.max(5,Math.min(90,+s.bendDeg||90))*Math.PI/180, L=Math.max(5,+s.minLen||25)+r*Math.tan(A/2)+r;
-  const seam=(+s.seamFromThroat||0)*Math.PI/180, prof=t3dProfile(r,d,s.recessAt,seam,T3N);
+  const seam=(+s.seamFromThroat||0)*Math.PI/180, prof=t3dProfile(r,d,recDeg(s),seam,T3N);
   const u=[0,0,1], d2=[Math.sin(A),0,Math.cos(A)], n=t3unit([u[0]+d2[0],0,u[2]+d2[2]]);
   const leg1=t3cutTube(prof,[0,0,-L],u,[1,0,0],[0,1,0],0,[{n,d:0}],false);
   const leg2=t3cutTube(prof,[0,0,0],d2,t3unit([d2[2],0,-d2[0]]),[0,1,0],L,[{n,d:0}],true);
@@ -11088,7 +11104,7 @@ function t3flatlobster(s){
 function t3flatlobsterLoft(s){
   const r=Math.max(1,((+s.pipeOD||168.3)+2*(+s.insulation||0))/2), d=Math.max(0,Math.min(r*0.9,+s.recessDepth||0));
   const CR=Math.max(r+1,+s.centreRadius||229), A=Math.max(5,Math.min(180,+s.bendDeg||90))*Math.PI/180, G=Math.max(1,Math.min(DCAP,Math.round(+s.segments||1)));
-  const seam=(+s.seamFromThroat||0)*Math.PI/180, prof=t3dProfile(r,d,s.recessAt,seam,T3N);
+  const seam=(+s.seamFromThroat||0)*Math.PI/180, prof=t3dProfile(r,d,recDeg(s),seam,T3N);
   const rowAt=t=>{ const c=[CR*(1-Math.cos(t)),0,CR*Math.sin(t)], rd=[Math.cos(t),0,-Math.sin(t)], sd=[0,1,0];
     return prof.map(([uu,vv])=>[c[0]+uu*rd[0]+vv*sd[0], c[1]+uu*rd[1]+vv*sd[1], c[2]+uu*rd[2]+vv*sd[2]]); };
   const ts=[0]; for(let j=1;j<=G;j++) ts.push((j-0.5)*A/G); ts.push(A);
@@ -11382,7 +11398,7 @@ function t3weldseg(s){
   const m=Math.max(1,Math.min(8,Math.round(+s.midCount||1))), LA=Math.max(1,+s.endThroatA||100), LB=Math.max(1,+s.endThroatB||100);
   const g=Math.atan((B-T)/(4*r)), Rs=r*(B+T)/(B-T), tg=Math.tan(g);
   const seam=(((+s.seamFromThroat||0)%360)+360)%360*Math.PI/180;
-  const FD=Math.max(0,Math.min(r*0.95,+s.recessDepth||0)), FA=({back:180,side:90,throat:0}[s.recessAt||'back'])*Math.PI/180, nu=Math.cos(FA), nv=Math.sin(FA);
+  const FD=Math.max(0,Math.min(r*0.95,+s.recessDepth||0)), FA=recDeg(s)*Math.PI/180, nu=Math.cos(FA), nv=Math.sin(FA);
   const sec=(ps,flat)=>{ let u=r*Math.cos(ps), v=r*Math.sin(ps); if(flat&&FD>0){ const d=u*nu+v*nv; if(d>r-FD){ u-=(d-r+FD)*nu; v-=(d-r+FD)*nv; } } return [u,v]; };
   const piece=(ps0,lo,hi,fb,ft)=>{ const c=Math.cos(ps0), sn=Math.sin(ps0), bot=[], top=[];
     for(let i=0;i<=T3N;i++){ const ps=seam+2*Math.PI*i/T3N, qb=sec(ps,fb), qt=sec(ps,ft), rb=Rs-qb[0], rt=Rs-qt[0], a0=lo(rb), a1=hi(rt);
@@ -12804,7 +12820,7 @@ Object.assign(MPSPEC,{
     const b=mpBend(G,s,{c:c3,C:CC}), n=G.nr(0); let jm=Math.floor((n-1)/2), f=G.flatAt(0,jm);
     for(let j=0;!f&&j<n;j++){ f=G.flatAt(0,j); jm=j; }
     { const e0=c3?c3[0]:G.ctr(0,0), eN=c3?c3[2]:G.ctr(0,-1), C=CC||G.centre3(e0,G.ctr(0,jm),eN), row=G.rows(0,jm), c=G.ctr(0,jm); let sd=mpN(mpX(mpS(eN,C),mpS(e0,C))); if(mpD(sd,G.E)<0) sd=mpM(sd,-1);
-      const sc=q=>s.recessAt==='throat'?-mpL(mpS(q,C)):s.recessAt==='side'?mpD(mpS(q,c),sd):mpL(mpS(q,C)); f=row.reduce((a,q)=>sc(q)>sc(a)?q:a); }
+      const fd=recDeg(s), sc=fd===0?q=>-mpL(mpS(q,C)):fd===90?q=>mpD(mpS(q,c),sd):fd===180?q=>mpL(mpS(q,C)):(()=>{ const A=fd*Math.PI/180, tw=mpN(mpS(C,c)); return q=>Math.cos(A)*mpD(mpS(q,c),tw)+Math.sin(A)*mpD(mpS(q,c),sd); })(); f=row.reduce((a,q)=>sc(q)>sc(a)?q:a); }
     if(f){ const c=G.ctr(0,jm); b.push(Object.assign(G.lead(f,G.L('Flat',s.recessDepth),0,0),{dir3:mpN(mpS(f,c)),len:1.5})); }
     return b; }},
   bendgusset:{v:[0.12,0.25],dims:(G,s)=>mpBend(G,s)},
@@ -14049,6 +14065,12 @@ function fieldHTML(f,s,after){
     return `<label style="${f.compact?'font-size:10px':''}">${f.label}</label>
       <div style="display:flex;justify-content:center;margin-top:4px"><svg data-splitsvg="1" viewBox="0 0 160 160" style="width:${sz}px;height:${sz}px"><circle cx="80" cy="80" r="55" fill="none" stroke="${LY.faint}" stroke-width="2.5"/><g id="splitcuts"></g>${dots}</svg></div>
       <div class="hint" style="margin-top:2px;${f.compact?'font-size:10px;line-height:1.35;text-align:center':''}">${hint}</div>`; }
+  if(f.type==='clock'){ const cur=recDeg(s);
+    let dots='';
+    for(let n=1;n<=12;n++){ const phi=(n-1)*30*Math.PI/180, on=Math.abs((n-1)*30-cur)<0.5;
+      const x=80+55*Math.sin(phi), y=80+55*Math.cos(phi), lx=80+72*Math.sin(phi), ly=80+72*Math.cos(phi);
+      dots+=`<g data-cdot="${n}" style="cursor:pointer"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="16" fill="transparent"/><circle class="seamdot cdot" data-cn="${n}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${on?11:9}" fill="${on?'var(--acc)':LY.faint}"/><text x="${lx.toFixed(1)}" y="${(ly+3.5).toFixed(1)}" font-size="11.5" font-weight="700" fill="${LY.text}" text-anchor="middle">${n}</text></g>`; }
+    return `${lblHTML(f)}<div style="display:flex;justify-content:center;margin-top:4px"><svg data-clocksvg="${f.k}" viewBox="0 0 160 160" style="width:168px;height:168px" role="group" aria-label="${f.label}"><circle cx="80" cy="80" r="55" fill="none" stroke="${LY.faint}" stroke-width="2.5"/>${dots}<text x="80" y="77" font-size="12.5" style="fill:var(--sub)" text-anchor="middle"><tspan x="80">1 = ${seamRef(f)[0]}</tspan><tspan x="80" dy="15">7 = ${seamRef(f)[1]}</tspan></text></svg></div><div class="hint" data-clockword="${f.k}" style="text-align:center;margin-top:2px">Flat ${recWord(cur)}. Same points as the seam wheel.</div>`; }
   if(f.type==='crad'){ const opts=crOpts(s,f), cur=+s[f.k]||0;
     const hit=opts.find(o=>Math.abs(o.mm-cur)<0.5);
     const picker=FIN()
@@ -14073,6 +14095,7 @@ function fmtField(f,s){
   if(f.type==='abcd') return 'Bend type '+(/^[ABCD]$/.test(v||'')?v:'A');
   if(f.type==='seamsel'){ const A=sideSeams(s), cur=+v||0, d=t=>{ const x=Math.abs(t-cur)%360; return Math.min(x,360-x); }; let pick=A[0]; A.forEach(t=>{ if(d(t)<d(pick)) pick=t; });
     return lab+' '+seamWord(pick); }
+  if(f.type==='clock'){ const d=recDeg(s); return lab+' '+(d===0||d===90||d===180?recWord(d).replace(/^on the /,''):'point '+(Math.round(d/30)+1)+' ('+d.toFixed(0)+'° from the throat)'); }
   if(f.type==='seam'){ const d=+v||0, n=d/30+1, r=seamRef(f)[0]; return 'Seam '+(Math.abs(n-Math.round(n))<0.01?'point '+Math.round(n)+' ('+d.toFixed(0)+'° from the '+r+')':d.toFixed(0)+'° from the '+r); }
   if(f.type==='crad'){ const mm=+v||0; let hit=null; try{ hit=crOpts(s,f).find(o=>Math.abs(o.mm-mm)<0.5); }catch(e){} return lab+' '+mm+' mm'+(hit?' ('+hit.m+'D)':''); }
   if(f.type==='splitwheel'){ const h=(((+v||0)%12)+12)%12; return lab+' '+(h||12)+" o'clock"; }
@@ -14091,7 +14114,7 @@ function allowFor(kind,s){ const A={}; if(!s) return A;
 const NOHOLES={squarebox:1,valvebox:1,risenvbox:1,bonnetbox:1,risenbbox:1,raisedbox:1,flangebox:1,flatflange:1,nozzlebox:1,roundbox:1,wsbox:1,valveend:1,roundtop:1};
 function printSidecar(kind,s,job,qty){ const fit=F[kind];
   return {inputs:inputsFor(kind,s), allow:allowFor(kind,s), fitting:fit?(fit.name+(fit.sub?' · '+fit.sub:'')):kind, name:fit?fit.name:'', job:job||null, qty:qty||1}; }
-function printOpts(){ return {page:SET.page, orient:'auto', brand:(PRO&&SET.brand)||undefined, date:new Date(), version:'4.89.1'}; }
+function printOpts(){ return {page:SET.page, orient:'auto', brand:(PRO&&SET.brand)||undefined, date:new Date(), version:'4.89.2'}; }
 function sizeTag(p){ p=p||{}; const n=v=>v!=null&&v!==''&&isFinite(+v)&&+v>0?String(+v):'', ins=n(p.insulation)?'+'+n(p.insulation):'';
   const two=(a,b,j)=>n(a)&&n(b)?n(a)+j+n(b):n(a);
   const sz=p.mainPipeOD?two(p.mainPipeOD,p.branchPipeOD||p.stubPipeOD,'x')+ins : p.trunnionPipeOD?two(p.trunnionPipeOD,p.bendPipeOD,' on ')+ins
@@ -14508,6 +14531,11 @@ function form(kind, presetParams, je){
       sw.querySelectorAll('.sdot').forEach(d=>{ const on=+d.dataset.sn===(((+s.splitRot||0)%12)+12)%12;
         d.setAttribute('fill',on?LY.fold:LY.faint); d.setAttribute('r',on?'10':'8.5'); });
       refresh(); }); }
+  app.querySelectorAll('[data-clocksvg]').forEach(cw=>cw.querySelectorAll('[data-cdot]').forEach(g=>g.onclick=()=>{ touch();
+    const k=cw.dataset.clocksvg, d=(+g.dataset.cdot-1)*30; s[k]=d;
+    cw.querySelectorAll('.cdot').forEach(c=>{ const on=+c.dataset.cn===+g.dataset.cdot; c.setAttribute('fill',on?'var(--acc)':LY.faint); c.setAttribute('r',on?'11':'9'); });
+    const w=app.querySelector('[data-clockword="'+k+'"]'); if(w) w.textContent='Flat '+recWord(d)+'. Same points as the seam wheel.';
+    refresh(); }));
   { const vs=app.querySelector('[data-varsel]');
     if(vs) vs.querySelectorAll('button').forEach(b=>b.onclick=()=>{ if(b.dataset.vk!==kind) repage(()=>form(b.dataset.vk)); }); }
   const lb=document.getElementById('lockBtn'); if(lb) lb.onclick=showUnlock;
@@ -15013,11 +15041,11 @@ function setSnap(kind,params){ const seen={}, real=SET, st=F[kind]?jobState(kind
   SET=new Proxy(real,{get:(t,k)=>{ if(PATSET.indexOf(k)>=0) seen[k]=1; return t[k]; }});
   try{ r=itemBuild(kind,params,st); }finally{ SET=real; }
   const set={}; PATSET.forEach(k=>{ if(seen[k]) set[k]=SET[k]; });
-  return Object.assign({ver:'4.89.1', set}, r&&r.ps?{fp:FP.cutPrint(r.ps)[0]}:{}); }
+  return Object.assign({ver:'4.89.2', set}, r&&r.ps?{fp:FP.cutPrint(r.ps)[0]}:{}); }
 function itemCheck(it){ const out={diff:[], moved:false}; if(!it||!F[it.kind]) return out;
   const now=realSet(), key=r=>r.ps?FP.cutPrint(r.ps).join(' '):'x '+r.err, snap=itSet(it);
   const saved=withSet(snap,()=>itemBuild(it.kind,it.params)); if(!saved.ps) return out;
-  if(it.fp&&it.ver!=='4.89.1'&&FP.cutPrint(saved.ps)[0]!==it.fp) out.moved=true;
+  if(it.fp&&it.ver!=='4.89.2'&&FP.cutPrint(saved.ps)[0]!==it.fp) out.moved=true;
   const was=key(saved);
   Object.keys(snap).concat(Object.keys(SNAPWAS).filter(k=>!(k in snap))).forEach(k=>{ if(now[k]===snapVal(snap,k)) return;
     if(key(withSet(Object.assign({},snap,{[k]:now[k]}),()=>itemBuild(it.kind,it.params)))!==was) out.diff.push(k); });
@@ -15228,7 +15256,7 @@ function settingsPage(){
     +row('Jobs, settings and licence','Keep a copy off the phone — a lost or wiped phone takes its jobs with it.','<button type="button" class="btn" id="sExport">Export</button><button type="button" class="btn" id="sImport">Restore</button>')
     +`</div><input type="file" id="sImportFile" accept=".json,application/json" class="hide">`
     +grp('About')+`<div class="slist">`
-    +row('Version','',`<span class="val">v4.89.1</span>`,null,'kv')
+    +row('Version','',`<span class="val">v4.89.2</span>`,null,'kv')
     +(SITE_URL?row('Website','',`<a href="${SITE_URL}" target="_blank" rel="noopener">${BRAND.site}</a>`,null,'kv'):'')
     +(LEGAL_PRIVACY?row('Privacy','',`<a href="${LEGAL_PRIVACY}" target="_blank" rel="noopener">Privacy policy</a>`,null,'kv'):'')
     +(LEGAL_TERMS?row('Terms of Use','',`<a href="${LEGAL_TERMS}" target="_blank" rel="noopener">Apple standard EULA</a>`,null,'kv'):'')
@@ -15281,7 +15309,7 @@ function settingsPage(){
   { const ib=document.getElementById('sInstall'); if(ib) ib.onclick=async()=>{ const ev=window._installEvt; if(!ev) return;
     ev.prompt(); const r=await ev.userChoice; if(r.outcome==='accepted'){ toast('Installing - check your home screen.'); window._installEvt=null; const sr=ib.closest('.srow'); if(sr) sr.remove(); } }; }
   document.getElementById('sExport').onclick=()=>{
-    const data={app:BRAND.name,ver:'4.89.1',exported:new Date().toISOString(),settings:realSet(),jobs:JOBS,pro:PRO,proExp:store.get('cm_pro_exp',null),proCode:store.get('cm_pro_code',null)};
+    const data={app:BRAND.name,ver:'4.89.2',exported:new Date().toISOString(),settings:realSet(),jobs:JOBS,pro:PRO,proExp:store.get('cm_pro_exp',null),proCode:store.get('cm_pro_code',null)};
     const blob=new Blob([JSON.stringify(data,null,1)],{type:'application/json'});
     saveOut(blob, BRAND.name+'_backup_'+new Date().toISOString().slice(0,10)+'.json');
     toast('Backup saved - keep a copy off the phone.'); };
