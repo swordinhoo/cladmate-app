@@ -12,7 +12,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23f5b301'/%3E%3Cg transform=%22translate(12 16.13) scale(0.03386)%22%3E%3Cpath d=%22M-134.93 -240.77A276 276 0 0 1 -269.35 -60.21L-117.11 -26.18A120 120 0 0 0 -58.67 -104.68Z%22 fill=%22%2316110a%22/%3E%3Cpath d=%22M112.55 -252.01A276 276 0 0 1 -112.55 -252.01L-48.94 -109.57A120 120 0 0 0 48.94 -109.57Z%22 fill=%22%2316110a%22/%3E%3Cpath d=%22M269.35 -60.21A276 276 0 0 1 134.93 -240.77L58.67 -104.68A120 120 0 0 0 117.11 -26.18Z%22 fill=%22%2316110a%22/%3E%3Cpath d=%22M0.87 4.92L119.05 -15.91L117.31 -25.76L-0.87 -4.92Z%22 fill=%22%2316110a%22/%3E%3Cpath d=%22M0.87 -4.92L-117.31 -25.76L-119.05 -15.91L-0.87 4.92Z%22 fill=%22%2316110a%22/%3E%3Cpath d=%22M-32 0a32 32 0 1 0 64 0a32 32 0 1 0 -64 0Z%22 fill=%22%2316110a%22/%3E%3C/g%3E%3C/svg%3E">
 <title>TurboClad — Insulation Cladding Patterns</title>
 <script>try{var s=JSON.parse(localStorage.getItem('cm_settings')||'{}');document.documentElement.setAttribute('data-theme',(s.appearance?s.appearance!=='light':s.canvas!=='paper')?'dark':'light');}catch(e){}</script>
-<meta name="robots" content="noindex"><link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon-192.png"><script>window.CM_GL="./three.min.js"</script>
+<meta name="robots" content="noindex"><link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon-192.png"><script>window.CM_GL="./three.min.js";window.CM_STING="./sting.mp4"</script>
 <script>
 /** @license
  *
@@ -573,6 +573,14 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
   .tile.haspic .t{white-space:normal;line-height:1.08}
   .tile.haspic .d{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
   @media(max-width:370px){ .tile .tpic{width:128px;height:86px} .tile.haspic{min-height:88px} }
+  .tile .chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;max-height:42px;overflow:hidden}
+  .tile .chips span{font:500 10px/1 var(--fm);color:var(--acc-text);border:1px solid var(--line);border-radius:99px;padding:3px 7px;white-space:nowrap;
+    border-color:color-mix(in srgb,var(--acc) 34%,transparent);background:color-mix(in srgb,var(--acc) 8%,transparent)}
+  :root[data-theme="dark"] .tile .chips span{color:var(--acc-hi)}
+  #sting{position:fixed;inset:0;z-index:2147483000;background:#171b21;transition:opacity .35s}
+  #sting.out{opacity:0;pointer-events:none}
+  #sting video{width:100%;height:100%;object-fit:cover;display:block}
+  @media (min-aspect-ratio:3/4){ #sting video{object-fit:contain} }
   .mpcard{padding:4px}
   .mpcard canvas{display:block;width:100%;aspect-ratio:16/9;max-height:300px}
   .boxhero #fitdiag canvas.mpbox{width:100%;max-width:460px;aspect-ratio:3/2;display:block}
@@ -1402,6 +1410,21 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var n,r,i,a,
 </style>
 </head>
 <body>
+<script>(function(){try{
+  if(!window.CM_STING) return;
+  var st=JSON.parse(localStorage.getItem('cm_settings')||'{}'); if(st.sting===false) return;
+  if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  var d=document.createElement('div'), v=document.createElement('video'), done=false, going=false, cap, url;
+  d.id='sting'; v.muted=true; v.defaultMuted=true; v.playsInline=true; v.setAttribute('muted',''); v.setAttribute('playsinline',''); v.setAttribute('aria-hidden','true');
+  d.appendChild(v); document.body.appendChild(d);
+  function end(){ if(done) return; done=true; clearTimeout(cap); d.className='out';
+    setTimeout(function(){ try{ v.pause(); d.remove(); if(url) URL.revokeObjectURL(url); }catch(e){} if(window._stingEnd) window._stingEnd(); },380); }
+  v.addEventListener('playing',function(){ going=true; }); v.addEventListener('ended',function(){ setTimeout(end,200); }); v.addEventListener('error',end);
+  d.addEventListener('click',end);
+  cap=setTimeout(end,4500); setTimeout(function(){ if(!going) end(); },1800);
+  fetch(window.CM_STING).then(function(r){ if(!r.ok) throw 0; return r.blob(); }).then(function(b){ if(done) return;
+    url=URL.createObjectURL(new Blob([b],{type:'video/mp4'})); v.src=url; var p=v.play(); if(p&&p.catch) p.catch(end); }).catch(end);
+}catch(e){ var x=document.getElementById('sting'); if(x) x.remove(); }})();</script>
 <header>
   <button class="back hide" id="backBtn" aria-label="Back" title="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
   <div class="logo"><img id="brandImg" alt="" width="32" height="32"></div>
@@ -8358,14 +8381,14 @@ addEventListener('error',()=>{ const a=document.getElementById('app'); if(BOOTED
     +'<button type="button" class="btn" id="bfJobs" style="margin-top:8px">Export jobs</button></div>';
   document.getElementById('bfReset').onclick=()=>{ ['cm_settings','cm_sizes','cm_open','cm_drew','cm_recent','cm_desk','cm_sheet'].forEach(k=>{ try{ localStorage.removeItem(k); }catch(e){} }); location.reload(); };
   document.getElementById('bfJobs').onclick=()=>{ let jobs=[]; try{ jobs=JSON.parse(localStorage.getItem('cm_jobs')||'[]'); }catch(e){}
-    saveOut(new Blob([JSON.stringify({app:BRAND.name,ver:'4.90.0',exported:new Date().toISOString(),jobs},null,1)],{type:'application/json'}), BRAND.name+'_jobs_'+new Date().toISOString().slice(0,10)+'.json'); }; });
+    saveOut(new Blob([JSON.stringify({app:BRAND.name,ver:'4.91.0',exported:new Date().toISOString(),jobs},null,1)],{type:'application/json'}), BRAND.name+'_jobs_'+new Date().toISOString().slice(0,10)+'.json'); }; });
 const LOCALE_PAGE=(()=>{ try{ return /-(US|CA|MX|PH)\b/i.test(navigator.language||'') ? 'letter' : 'a3'; }catch(e){ return 'a3'; } })();
 const INCH_PAGE=p=>p==='letter'||p==='legal'||p==='tabloid';
 let SET = Object.assign({ insulation:25, lapTotal:50, holePitch:60, page:LOCALE_PAGE, swage:3, flange:15, nDiv:12, detail:false,
   material:'aluminium', thickness:0.7, sheetW:2500, sheetH:1250, brand:'', canvas:'model', sizeMode:'pipeins',
   lockform:22.5, norsokOn:false, norsokFold:5, slotFlange:10, splitStyle:'lap2', splitSize:50, wsAngle:10, shade3d:'solid', picStyle:'steel',
   lapA:null, lapB:null, swageM:null, swageF:null, holeInset:null, dxfHoles:'circle', dxfHoleDia:4, dxfKerf:0, dxfNicks:true,
-  nestLayout:'row', nestSheet:'2500x1250', nestW:2500, nestH:1250, nestGap:8, nestMargin:10, nestGrain:false, nestCommon:true, showPipe:true, units:'mm' }, store.get('cm_settings',{}));
+  nestLayout:'row', nestSheet:'2500x1250', nestW:2500, nestH:1250, nestGap:8, nestMargin:10, nestGrain:false, nestCommon:true, showPipe:true, units:'mm', sting:true }, store.get('cm_settings',{}));
 if(typeof FP!=='undefined'&&FP.setUnits) FP.setUnits(SET.units);
 if(SET.lockform===25) SET.lockform=22.5;
 const PATSET=['swage','flange','lockform','splitStyle','splitSize','slotFlange','wsAngle','nDiv','holePitch','lapTotal','norsokOn','norsokFold'];
@@ -10112,8 +10135,8 @@ function home(){
   document.body.dataset.home='1';
   const famOf=k=>{ const g=GROUPS.find(x=>x.k.indexOf(k)>=0); return g?g.t:''; };
   const mark=k=>PRO?'':unlocked(k)?'<span class="tag">Free</span>':`<span class="lockg" title="Pro">${UIC.lock}</span>`;
-  const pic=k=>T3B[k]&&MPSPEC[k];
-  const tile=(k,fam)=>`<div class="tile${pic(k)?' haspic':''}" data-go="${k}" role="button" tabindex="0" aria-label="${esc(F[k].name)}${unlocked(k)?'':' (Pro)'}">${pic(k)?'':`<div class="ticon">${F[k].icon}</div>`}<div class="tmeta"><div class="t">${F[k].name}</div><div class="d">${fam?esc(fam)+' · ':''}${F[k].sub}</div></div>${pic(k)?`<canvas class="tpic" data-pic="${k}" aria-hidden="true"></canvas>`:''}${mark(k)}</div>`;
+  const pic=k=>T3B[k]&&MPSPEC[k], gl=T3TILE.on();
+  const tile=(k,fam)=>`<div class="tile${pic(k)?' haspic':''}" data-go="${k}" role="button" tabindex="0" aria-label="${esc(F[k].name)}${unlocked(k)?'':' (Pro)'}">${pic(k)?'':`<div class="ticon">${F[k].icon}</div>`}<div class="tmeta"><div class="t">${F[k].name}</div><div class="d">${fam?esc(fam)+' · ':''}${F[k].sub}</div>${gl&&pic(k)?tileChips(k):''}</div>${pic(k)?`<canvas class="tpic" data-pic="${k}" aria-hidden="true"></canvas>`:''}${mark(k)}</div>`;
   const chartTile=`<div class="tile" data-go="chart" role="button" tabindex="0" aria-label="Standard Pipe Chart"><div class="ticon">${I.chart}</div><div class="tmeta"><div class="t">Standard Pipe Chart</div><div class="d">DN · OD · 1D to 5D radii</div></div></div>`;
   const sec=(t,n,body,cls)=>`<section class="cat${cls?' '+cls:''}"><div class="famhd"><span class="eb">${t}</span>${n!=null?`<span class="n">${n}</span>`:''}</div><div class="grid">${body}</div></section>`;
   const cats=GROUPS.map(g=>sec(g.t,g.k.length,g.k.map(k=>tile(k)).join(''))).join('')+sec('Reference',1,chartTile);
@@ -12539,6 +12562,117 @@ const T3GL = {
   },
 };
 
+const T3TILE = {
+  c: null, bad: false, tiles: new Map(), groups: {}, run: false, last: 0, io: null,
+  on(){ return !this.bad && T3GL.can() && SET.picStyle !== 'hivis'; },
+  still(){ try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } },
+  env(T, r){
+    const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+    const x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 0, 128);
+    g.addColorStop(0.00, '#aebfd0'); g.addColorStop(0.44, '#5d6e80'); g.addColorStop(0.50, '#ffffff'); g.addColorStop(0.545, '#ffffff');
+    g.addColorStop(0.60, '#3a4450'); g.addColorStop(0.80, '#3a2412'); g.addColorStop(1.00, '#0a0705');
+    x.fillStyle = g; x.fillRect(0, 0, 256, 128); x.fillStyle = 'rgba(254,109,1,0.33)'; x.fillRect(150, 70, 60, 30);
+    const tex = new T.CanvasTexture(c); tex.mapping = T.EquirectangularReflectionMapping;
+    const pm = new T.PMREMGenerator(r), env = pm.fromEquirectangular(tex).texture; pm.dispose(); tex.dispose(); return env;
+  },
+  init(T){
+    if (this.c) return this.c;
+    let r; try { r = new T.WebGLRenderer({ antialias: true, alpha: true }); } catch (e) { this.bad = true; return null; }
+    r.setPixelRatio(1); r.toneMapping = T.ACESFilmicToneMapping; r.toneMappingExposure = 1.05; r.outputColorSpace = T.SRGBColorSpace;
+    const scene = new T.Scene(); scene.environment = this.env(T, r);
+    const key = new T.DirectionalLight('#ffffff', 1.5); key.position.set(-3, 5, 4); scene.add(key); scene.add(new T.AmbientLight('#ffffff', 0.3));
+    const cam = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 50);
+    const M = o => new T.MeshStandardMaterial(Object.assign({ side: T.DoubleSide }, o));
+    const mats = { steel: M({ color: '#c3ccd4', metalness: 0.92, roughness: 0.27, envMapIntensity: 1.15 }), lap: M({ color: '#9fb2c5', metalness: 0.9, roughness: 0.3 }),
+      pipe: M({ color: '#d2a03c', metalness: 0.05, roughness: 0.9 }), ghost: M({ color: '#6c7885', metalness: 0.2, roughness: 0.8 }) };
+    this.c = { T, r, scene, cam, mats, w: 0, h: 0, el: null, shown: null };
+    r.domElement.addEventListener('webglcontextlost', e => e.preventDefault());
+    r.domElement.addEventListener('webglcontextrestored', () => { try { scene.environment = this.env(T, r); } catch (e) {} this.tiles.forEach(t => { t.dirty = true; }); this.kick(); });
+    window._stingEnd = () => this.kick();
+    return this.c;
+  },
+  group(k){
+    if (k in this.groups) return this.groups[k];
+    let out = null;
+    try {
+      const { T, scene, mats } = this.c, s = Object.assign({}, F[k].defaults), sp = MPSPEC[k] || {}, skip = sp.skip || [];
+      const tf = sp.tf && (!sp.tfIf || sp.tfIf(s)) ? sp.tf : null, v = typeof sp.v === 'function' ? sp.v(s) : (sp.v || [0.78, 0.30]);
+      const geo = T3B[k](s), outer = new T.Group(), inner = new T.Group(), all = [];
+      (geo.parts || [geo]).forEach((P, pi) => { if (skip.indexOf(pi) >= 0 || P.noPic || !P.rows3 || P.rows3.length < 2) return;
+        const rows = tf ? P.rows3.map(r => r.map(tf)) : P.rows3, n = rows[0].length, pos = [], idx = [];
+        if (rows.some(r => r.length !== n)) return;
+        const put = q => { pos.push(q[0], q[1], q[2]); };
+        if (rows.length > 12) { rows.forEach(r => r.forEach(put));
+          for (let j = 0; j < rows.length - 1; j++) for (let i = 0; i < n - 1; i++) { const a = j * n + i, b = a + 1, c = a + n, d = c + 1; idx.push(a, c, b, b, c, d); } }
+        else { let base = 0; for (let j = 0; j < rows.length - 1; j++) { rows[j].forEach(put); rows[j + 1].forEach(put);
+          for (let i = 0; i < n - 1; i++) { const a = base + i, b = a + 1, c = base + n + i, d = c + 1; idx.push(a, c, b, b, c, d); } base += 2 * n; } }
+        if (pos.some(x => !isFinite(x))) return;
+        const bg = new T.BufferGeometry(); bg.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); bg.setIndex(idx); bg.computeVertexNormals();
+        inner.add(new T.Mesh(bg, P.pipe ? mats.pipe : P.fade && !P.cheek ? mats.ghost : P.lap ? mats.lap : mats.steel)); all.push(pos); });
+      if (!all.length) throw 0;
+      const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+      all.forEach(p => { for (let i = 0; i < p.length; i++) { const a = i % 3; if (p[i] < lo[a]) lo[a] = p[i]; if (p[i] > hi[a]) hi[a] = p[i]; } });
+      const C = [0, 1, 2].map(a => (lo[a] + hi[a]) / 2); let rad = 1e-6;
+      all.forEach(p => { for (let i = 0; i < p.length; i += 3) rad = Math.max(rad, Math.hypot(p[i] - C[0], p[i + 1] - C[1], p[i + 2] - C[2])); });
+      inner.rotation.x = -Math.PI / 2; inner.scale.setScalar(1 / rad); inner.position.set(-C[0] / rad, -C[2] / rad, C[1] / rad);
+      outer.add(inner); outer.visible = false; scene.add(outer);
+      out = { o: outer, rest: v[0] + Math.PI, el: v[1] };
+    } catch (e) { out = null; }
+    return this.groups[k] = out;
+  },
+  take(cv){
+    if (!this.on()) { this.forget(cv); return false; }
+    if (!T3GL.T) { T3GL.load().then(() => { if (cv.isConnected) mpQueue(cv); }); return true; }
+    if (!this.init(T3GL.T)) return false;
+    const k = cv.dataset.pic, g = this.group(k); if (!g) { this.forget(cv); return false; }
+    const w = cv.clientWidth || 150, h = cv.clientHeight || 100, dpr = Math.min(3, window.devicePixelRatio || 1);
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    let t = this.tiles.get(cv);
+    if (!t) { t = { cv, k, a: g.rest, spin: 0, wait: 0, was: false, dirty: true }; this.tiles.set(cv, t); this.watch(t); }
+    t.dirty = true; const lk = mpLook(); cv.dataset.done = lk.style + lk.theme; this.kick(); return true;
+  },
+  forget(cv){ if (this.tiles.has(cv)) { this.tiles.delete(cv); if (this.io) this.io.unobserve(cv); } },
+  turn(t){ if (t.spin <= 0 && !this.still()) { t.spin = 1; this.kick(); } },
+  watch(t){
+    const el = t.cv.closest('.tile');
+    if (el) { el.addEventListener('pointerdown', () => this.turn(t)); el.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') this.turn(t); }); }
+    if (!('IntersectionObserver' in window)) return;
+    if (!this.io) this.io = new IntersectionObserver(es => { let i = 0; es.forEach(e => { const u = this.tiles.get(e.target); if (!u) return;
+      if (e.isIntersecting && !u.was && u.spin <= 0 && !this.still()) { u.spin = 1; u.wait = 0.07 * i++; this.kick(); } u.was = e.isIntersecting; }); }, { threshold: 0.6 });
+    this.io.observe(t.cv);
+  },
+  kick(){ if (this.run) return; this.run = true; this.last = 0; requestAnimationFrame(n => this.frame(n)); },
+  frame(now){
+    const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 0; this.last = now;
+    const hold = !!document.getElementById('sting'); let more = false, n = 0;
+    this.tiles.forEach((t, cv) => {
+      if (!cv.isConnected) { this.forget(cv); return; }
+      if (t.spin > 0) { more = true;
+        if (hold) {} else if (t.wait > 0) t.wait -= dt;
+        else if (n < 10) { n++; t.spin = Math.max(0, t.spin - dt / 1.5); const u = 1 - t.spin, e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+          const g = this.groups[t.k]; t.a = (g ? g.rest : 0) + e * Math.PI * 2; t.dirty = true; } }
+      if (t.dirty) { try { this.draw(t); } catch (e) {} t.dirty = false; } });
+    if (more) requestAnimationFrame(m => this.frame(m)); else this.run = false;
+  },
+  draw(t){
+    const c = this.c, g = this.groups[t.k], cv = t.cv, W = cv.width, H = cv.height; if (!c || !g || !W || !H) return;
+    if (c.w !== W || c.h !== H) { c.r.setSize(W, H, false); c.w = W; c.h = H; c.cam.left = -1.06 * W / H; c.cam.right = 1.06 * W / H; c.cam.top = 1.06; c.cam.bottom = -1.06; c.cam.updateProjectionMatrix(); }
+    if (c.el !== g.el) { c.el = g.el; c.cam.position.set(0, Math.sin(g.el) * 10, Math.cos(g.el) * 10); c.cam.lookAt(0, 0, 0); }
+    if (c.shown && c.shown !== g) c.shown.o.visible = false; g.o.visible = true; c.shown = g; g.o.rotation.y = t.a;
+    c.r.render(c.scene, c.cam);
+    const x = cv.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, W, H);
+    x.save(); x.translate(W / 2, H * 0.94); x.scale(1, 0.16); const sh = x.createRadialGradient(0, 0, 0, 0, 0, W * 0.3);
+    sh.addColorStop(0, mpLook().theme === 'light' ? 'rgba(0,0,0,0.20)' : 'rgba(0,0,0,0.62)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = sh; x.beginPath(); x.arc(0, 0, W * 0.3, 0, Math.PI * 2); x.fill(); x.restore();
+    x.drawImage(c.r.domElement, 0, 0, W, H);
+  }
+};
+function tileChips(k){ const out=[], d=F[k].defaults||{};
+  (F[k].fields||[]).forEach(f=>{ if(out.length>=3||!f||!f.label||f.k==='insulation'||(f.type!=='num'&&f.type!=='pipe'&&f.type!=='crad')) return;
+    try{ if(f.when&&!f.when(d)) return; }catch(e){ return; }
+    const l=String(f.label).replace(/\s*[(,\u2014].*$/,'').trim(); if(l&&l.length<=22&&out.indexOf(l)<0) out.push(l); });
+  return out.length?'<div class="chips">'+out.map(l=>'<span>'+esc(l)+'</span>').join('')+'</div>':''; }
+
 function t3mount(pv, kind, s, w){
   if (T3GL.draw(pv, kind, s, w)) return;
   pv.innerHTML = '<div id="pv3d" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center">'
@@ -13098,6 +13232,7 @@ MPSPEC.trunnion={v:[0.45,0.30],hostEdges:1,ends:[[0,0],[0,-1],[1,0]],dims:(G,s)=
 var MPCACHE={}, mpIO=null, mpQ=[], mpQrun=false;
 function mpLook(){ return {style:SET.picStyle==='hivis'?'hivis':'steel', theme:document.documentElement.getAttribute('data-theme')==='light'?'light':'dark'}; }
 function mpPaintTile(cv){ if(!cv.isConnected) return; const k=cv.dataset.pic; if(!F[k]) return;
+  if(T3TILE.take(cv)) return;
   const lk=mpLook(), w=cv.clientWidth||150, h=cv.clientHeight||100, dpr=Math.min(3,window.devicePixelRatio||1);
   const halo=getComputedStyle(cv.closest('.tile')||cv.parentNode).backgroundColor, key=k+'|'+lk.style+'|'+lk.theme+'|'+w+'x'+h+'|'+dpr+'|'+halo;
   let src=MPCACHE[key];
@@ -14149,7 +14284,7 @@ function allowFor(kind,s){ const A={}; if(!s) return A;
 const NOHOLES={squarebox:1,valvebox:1,risenvbox:1,bonnetbox:1,risenbbox:1,raisedbox:1,flangebox:1,flatflange:1,nozzlebox:1,roundbox:1,wsbox:1,valveend:1,roundtop:1};
 function printSidecar(kind,s,job,qty){ const fit=F[kind];
   return {inputs:inputsFor(kind,s), allow:allowFor(kind,s), fitting:fit?(fit.name+(fit.sub?' · '+fit.sub:'')):kind, name:fit?fit.name:'', job:job||null, qty:qty||1}; }
-function printOpts(){ return {page:SET.page, orient:'auto', brand:(PRO&&SET.brand)||undefined, date:new Date(), version:'4.90.0'}; }
+function printOpts(){ return {page:SET.page, orient:'auto', brand:(PRO&&SET.brand)||undefined, date:new Date(), version:'4.91.0'}; }
 function sizeTag(p){ p=p||{}; const n=v=>v!=null&&v!==''&&isFinite(+v)&&+v>0?String(+v):'', ins=n(p.insulation)?'+'+n(p.insulation):'';
   const two=(a,b,j)=>n(a)&&n(b)?n(a)+j+n(b):n(a);
   const sz=p.mainPipeOD?two(p.mainPipeOD,p.branchPipeOD||p.stubPipeOD,'x')+ins : p.trunnionPipeOD?two(p.trunnionPipeOD,p.bendPipeOD,' on ')+ins
@@ -15076,11 +15211,11 @@ function setSnap(kind,params){ const seen={}, real=SET, st=F[kind]?jobState(kind
   SET=new Proxy(real,{get:(t,k)=>{ if(PATSET.indexOf(k)>=0) seen[k]=1; return t[k]; }});
   try{ r=itemBuild(kind,params,st); }finally{ SET=real; }
   const set={}; PATSET.forEach(k=>{ if(seen[k]) set[k]=SET[k]; });
-  return Object.assign({ver:'4.90.0', set}, r&&r.ps?{fp:FP.cutPrint(r.ps)[0]}:{}); }
+  return Object.assign({ver:'4.91.0', set}, r&&r.ps?{fp:FP.cutPrint(r.ps)[0]}:{}); }
 function itemCheck(it){ const out={diff:[], moved:false}; if(!it||!F[it.kind]) return out;
   const now=realSet(), key=r=>r.ps?FP.cutPrint(r.ps).join(' '):'x '+r.err, snap=itSet(it);
   const saved=withSet(snap,()=>itemBuild(it.kind,it.params)); if(!saved.ps) return out;
-  if(it.fp&&it.ver!=='4.90.0'&&FP.cutPrint(saved.ps)[0]!==it.fp) out.moved=true;
+  if(it.fp&&it.ver!=='4.91.0'&&FP.cutPrint(saved.ps)[0]!==it.fp) out.moved=true;
   const was=key(saved);
   Object.keys(snap).concat(Object.keys(SNAPWAS).filter(k=>!(k in snap))).forEach(k=>{ if(now[k]===snapVal(snap,k)) return;
     if(key(withSet(Object.assign({},snap,{[k]:now[k]}),()=>itemBuild(it.kind,it.params)))!==was) out.diff.push(k); });
@@ -15281,7 +15416,8 @@ function settingsPage(){
     +grp('Look')+`<div class="slist">`
     +row('Theme','Light is easier to read in bright sun. The sun button in the header does the same.',segHTML('sAppear',SET.appearance==='light'?'light':'dark',[['dark','Dark'],['light','Light']]))
     +row('3D fitting','Solid metal hides what is behind it; see-through shows every ring and joint.',segHTML('sShade',SET.shade3d==='xray'?'xray':'solid',[['solid','Solid metal'],['xray','See-through']]))
-    +row('Fitting pictures','The labelled pictures on the list and at the top of each fitting.',segHTML('sPic',SET.picStyle==='hivis'?'hivis':'steel',[['steel','Steel'],['hivis','Hi-vis']]))
+    +row('Fitting pictures',T3GL.can()?'Steel: a model that turns on the list. Hi-vis: a flat labelled drawing. The picture at the top of each fitting follows it.':'The labelled pictures on the list and at the top of each fitting.',segHTML('sPic',SET.picStyle==='hivis'?'hivis':'steel',[['steel','Steel'],['hivis','Hi-vis']]))
+    +(window.CM_STING?row('Opening film','The short logo film when the app opens. A tap skips it.',segHTML('sSting',SET.sting===false?0:1,[[1,'On'],[0,'Off']])):'')
     +row('Preview info','Basic shows Ø and circumference; detailed adds mitre angles, ordinates, area and sheets.',segHTML('sDetail',SET.detail?1:0,[[0,'Basic'],[1,'Detailed']]),null,'wideonly')
     +`</div>`
     +grp('Pro &amp; licence')+`<div class="slist">`
@@ -15292,7 +15428,7 @@ function settingsPage(){
     +row('Jobs, settings and licence','Keep a copy off the phone — a lost or wiped phone takes its jobs with it.','<button type="button" class="btn" id="sExport">Export</button><button type="button" class="btn" id="sImport">Restore</button>')
     +`</div><input type="file" id="sImportFile" accept=".json,application/json" class="hide">`
     +grp('About')+`<div class="slist">`
-    +row('Version','',`<span class="val">v4.90.0</span>`,null,'kv')
+    +row('Version','',`<span class="val">v4.91.0</span>`,null,'kv')
     +(SITE_URL?row('Website','',`<a href="${SITE_URL}" target="_blank" rel="noopener">${BRAND.site}</a>`,null,'kv'):'')
     +(LEGAL_PRIVACY?row('Privacy','',`<a href="${LEGAL_PRIVACY}" target="_blank" rel="noopener">Privacy policy</a>`,null,'kv'):'')
     +(LEGAL_TERMS?row('Terms of Use','',`<a href="${LEGAL_TERMS}" target="_blank" rel="noopener">Apple standard EULA</a>`,null,'kv'):'')
@@ -15339,6 +15475,7 @@ function settingsPage(){
     const ins=document.getElementById('sIns'); if(ins) ins.disabled=FIN(); });
   document.getElementById('sShade').querySelectorAll('button').forEach(b=>b.onclick=()=>{ document.getElementById('sShade').querySelectorAll('button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); SET.shade3d=b.dataset.v; saveSet(); });
   document.getElementById('sPic').querySelectorAll('button').forEach(b=>b.onclick=()=>{ document.getElementById('sPic').querySelectorAll('button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); SET.picStyle=b.dataset.v; saveSet(); mpRefresh(); });
+  { const ss=document.getElementById('sSting'); if(ss) ss.querySelectorAll('button').forEach(b=>b.onclick=()=>{ ss.querySelectorAll('button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); SET.sting=b.dataset.v==='1'; saveSet(); }); }
   const up=document.getElementById('sUp'); if(up) up.onclick=showUnlock;
   const sr=document.getElementById('sScaleRe'); if(sr) sr.onclick=()=>{ store.set('cm_seen_scale',false); toast('The 100% reminder shows before your next print.'); repage(settingsPage); };
   const lc=document.getElementById('sLicChk'); if(lc) lc.onclick=async()=>{ lc.disabled=true; lc.textContent='Checking…';
@@ -15346,7 +15483,7 @@ function settingsPage(){
   { const ib=document.getElementById('sInstall'); if(ib) ib.onclick=async()=>{ const ev=window._installEvt; if(!ev) return;
     ev.prompt(); const r=await ev.userChoice; if(r.outcome==='accepted'){ toast('Installing - check your home screen.'); window._installEvt=null; const sr=ib.closest('.srow'); if(sr) sr.remove(); } }; }
   document.getElementById('sExport').onclick=()=>{
-    const data={app:BRAND.name,ver:'4.90.0',exported:new Date().toISOString(),settings:realSet(),jobs:JOBS,pro:PRO,proExp:store.get('cm_pro_exp',null),proCode:store.get('cm_pro_code',null)};
+    const data={app:BRAND.name,ver:'4.91.0',exported:new Date().toISOString(),settings:realSet(),jobs:JOBS,pro:PRO,proExp:store.get('cm_pro_exp',null),proCode:store.get('cm_pro_code',null)};
     const blob=new Blob([JSON.stringify(data,null,1)],{type:'application/json'});
     saveOut(blob, BRAND.name+'_backup_'+new Date().toISOString().slice(0,10)+'.json');
     toast('Backup saved - keep a copy off the phone.'); };
