@@ -8381,14 +8381,14 @@ addEventListener('error',()=>{ const a=document.getElementById('app'); if(BOOTED
     +'<button type="button" class="btn" id="bfJobs" style="margin-top:8px">Export jobs</button></div>';
   document.getElementById('bfReset').onclick=()=>{ ['cm_settings','cm_sizes','cm_open','cm_drew','cm_recent','cm_desk','cm_sheet'].forEach(k=>{ try{ localStorage.removeItem(k); }catch(e){} }); location.reload(); };
   document.getElementById('bfJobs').onclick=()=>{ let jobs=[]; try{ jobs=JSON.parse(localStorage.getItem('cm_jobs')||'[]'); }catch(e){}
-    saveOut(new Blob([JSON.stringify({app:BRAND.name,ver:'4.91.0',exported:new Date().toISOString(),jobs},null,1)],{type:'application/json'}), BRAND.name+'_jobs_'+new Date().toISOString().slice(0,10)+'.json'); }; });
+    saveOut(new Blob([JSON.stringify({app:BRAND.name,ver:'4.92.0',exported:new Date().toISOString(),jobs},null,1)],{type:'application/json'}), BRAND.name+'_jobs_'+new Date().toISOString().slice(0,10)+'.json'); }; });
 const LOCALE_PAGE=(()=>{ try{ return /-(US|CA|MX|PH)\b/i.test(navigator.language||'') ? 'letter' : 'a3'; }catch(e){ return 'a3'; } })();
 const INCH_PAGE=p=>p==='letter'||p==='legal'||p==='tabloid';
 let SET = Object.assign({ insulation:25, lapTotal:50, holePitch:60, page:LOCALE_PAGE, swage:3, flange:15, nDiv:12, detail:false,
   material:'aluminium', thickness:0.7, sheetW:2500, sheetH:1250, brand:'', canvas:'model', sizeMode:'pipeins',
   lockform:22.5, norsokOn:false, norsokFold:5, slotFlange:10, splitStyle:'lap2', splitSize:50, wsAngle:10, shade3d:'solid', picStyle:'steel',
   lapA:null, lapB:null, swageM:null, swageF:null, holeInset:null, dxfHoles:'circle', dxfHoleDia:4, dxfKerf:0, dxfNicks:true,
-  nestLayout:'row', nestSheet:'2500x1250', nestW:2500, nestH:1250, nestGap:8, nestMargin:10, nestGrain:false, nestCommon:true, showPipe:true, units:'mm', sting:true }, store.get('cm_settings',{}));
+  nestLayout:'row', nestSheet:'2500x1250', nestW:2500, nestH:1250, nestGap:8, nestMargin:10, nestGrain:false, nestCommon:true, showPipe:true, units:'mm', sting:true, made:true }, store.get('cm_settings',{}));
 if(typeof FP!=='undefined'&&FP.setUnits) FP.setUnits(SET.units);
 if(SET.lockform===25) SET.lockform=22.5;
 const PATSET=['swage','flange','lockform','splitStyle','splitSize','slotFlange','wsAngle','nDiv','holePitch','lapTotal','norsokOn','norsokFold'];
@@ -8560,6 +8560,55 @@ async function refreshLicence(force){
     else if(wasC!==CNC) toast(CNC ? 'Workshop is active — DXF is on.' : 'Workshop has ended — DXF is off. Pro carries on.'+renewHint());
     return true;
   }catch(e){ return false; } }
+const MADE_URL = LIC_URL ? 'https://'+BRAND.site+'/api/made' : null;
+const MADE_MAX = 400, MADE_SEND = 200, MADE_GAP = 3600*1000, MADE_KEEP = 60*24*3600*1000;
+let MADE_BUSY = false;
+const madeDay=()=>{ const d=new Date(), p=n=>String(n).padStart(2,'0'); return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate()); };
+function madeOn(){ return !!MADE_URL && !OWNER && !!PRO && SET.made!==false && !!store.get('cm_made_note',false); }
+function madeAdd(k, list){ if(!madeOn() || !Array.isArray(list) || !list.length) return;
+  try{ let m=store.get('cm_made',null); if(!m || typeof m!=='object' || Array.isArray(m)) m={};
+    const day=madeDay(); let n=Object.keys(m).length;
+    list.forEach(it=>{ if(!it || !it.kind || !F[it.kind]) return;
+      const key=day+'|'+it.kind+'|'+k+'|'+String(sizeTag(it.s)||'').slice(0,40);
+      if(!(key in m)){ if(n>=MADE_MAX) return; n++; }
+      m[key]=(+m[key]||0)+1; });
+    store.set('cm_made',m); }catch(e){ return; }
+  madeSend(); }
+function madeSwitch(on){ SET.made=!!on; saveSet(); store.set('cm_made_note',true);
+  if(!on){ store.set('cm_made',null); store.set('cm_made_out',null); } }
+async function madeSend(force){
+  if(!MADE_URL || OWNER || MADE_BUSY || SET.made===false) return false;
+  if(navigator.onLine===false) return false;
+  const now=Date.now();
+  if(!force && now-(+store.get('cm_made_at',0)||0) < MADE_GAP) return false;
+  let out=store.get('cm_made_out',null);
+  if(out && (!/^[0-9a-f]{32}$/.test(String(out.batch||'')) || !Array.isArray(out.items) || !out.items.length || now-(+out.at||0) > MADE_KEEP)){ out=null; store.set('cm_made_out',null); }
+  if(!out){
+    let m=store.get('cm_made',null); if(!m || typeof m!=='object' || Array.isArray(m)) return false;
+    const keys=Object.keys(m).slice(0,MADE_SEND); if(!keys.length) return false;
+    const items=[]; keys.forEach(key=>{ const p=key.split('|'), n=Math.round(+m[key]||0); delete m[key];
+      if(p.length>=4 && n>0) items.push({d:p[0], f:p[1], k:p[2], s:p.slice(3).join('|'), n}); });
+    store.set('cm_made',m); if(!items.length) return false;
+    const b=new Uint8Array(16); crypto.getRandomValues(b);
+    out={batch:Array.from(b,x=>x.toString(16).padStart(2,'0')).join(''), at:now, items};
+    store.set('cm_made_out',out); }
+  store.set('cm_made_at',now); MADE_BUSY=true;
+  try{
+    const r=await fetch(MADE_URL,{method:'POST', cache:'no-store', headers:{'Content-Type':'text/plain'},
+      body:JSON.stringify({v:1, batch:out.batch, code:store.get('cm_pro_code',null)||null, src:STORE||'web', items:out.items})});
+    let j=null; try{ j=await r.json(); }catch(e){ j=null; }
+    if(j && (j.ok===true || j.drop===true)){ store.set('cm_made_out',null); return j.ok===true; }
+    return false;
+  }catch(e){ return false; }
+  finally{ MADE_BUSY=false; } }
+function madeNote(){
+  if(!MADE_URL || OWNER || !PRO || SET.made===false || store.get('cm_made_note',false) || document.querySelector('.modal-bg')) return;
+  const bg=modal(`${mhead('Pattern counts')}
+    <p style="line-height:1.5">May ${BRAND.name} count each pattern you print or export, by fitting and size, and send the counts to us? It shows us which fittings are used most.</p>
+    <p style="line-height:1.5">No job names, drawings or files are sent. You can change this in Settings at any time.</p>
+    <div class="btnrow" style="grid-template-columns:1fr 1fr"><button type="button" class="btn ghost" id="mdOff">No thanks</button><button type="button" class="btn primary" id="mdOk">OK</button></div>`);
+  bg.querySelector('#mdOk').onclick=()=>{ madeSwitch(true); bg.close(); };
+  bg.querySelector('#mdOff').onclick=()=>{ madeSwitch(false); bg.close(); toast('Pattern counts are off.'); }; }
 const OWNTILE={teeflatback:{from:'teeoncone',k:'coneMode',v:'flatback',was:'con',name:'Tee on Flat Back Reducer',fromName:'Tee on Reducer'},
   risenvbox:{from:'valvebox',k:'topStyle',v:'risen',was:'risen',name:'Risen Valve Box',fromName:'Valve Box'},
   conecap:{from:'endcap',k:'capStyle',v:'cone',was:'flat',name:'Conical End Cap',fromName:'End Cap'},
@@ -9923,7 +9972,7 @@ function showWorkshop(){
     <p class="wslead">Cut files for a CNC plasma, laser or router table. Every piece of a fitting, or a whole job, goes out as a DXF - nested on your sheet size, or in a row for your own nesting software.</p>
     <ul class="prolist">${['DXF for every fitting and every job','Nested on your sheet size, every copy counted','One licence per workshop, on up to 10 devices','Everything in Pro comes with it'].map(t=>`<li>${UIC.check}<span>${t}</span></li>`).join('')}</ul>
     ${sv?`<div class="note" style="margin:0 0 12px">${seatsMsg(sv)}</div>`:''}
-    ${web?`<p class="wslead">Try it free for 14 days on the website.</p><a class="btn primary" id="wsSite" href="${WS_URL}" target="_blank" rel="noopener">See Workshop at ${BRAND.site}</a>`:''}
+    ${web?`<p class="wslead">Get it on the website, with a sample job to cut first.</p><a class="btn primary" id="wsSite" href="${WS_URL}" target="_blank" rel="noopener">See Workshop at ${BRAND.site}</a>`:''}
     <div class="codebox"><label for="wsIn">Have a Workshop code? Enter it here.</label>
       <div class="codein"><input id="wsIn" placeholder="CW2-XXXX-XXXX-XXXX" autocapitalize="characters" autocomplete="off" spellcheck="false"><button type="button" class="btn${web?'':' primary'}" id="wsGo">Unlock</button></div></div>
     <div class="freeline">Your Pro carries on as it is - every fitting, printable PDFs and Jobs.</div>`,'prom wsm');
@@ -14284,7 +14333,7 @@ function allowFor(kind,s){ const A={}; if(!s) return A;
 const NOHOLES={squarebox:1,valvebox:1,risenvbox:1,bonnetbox:1,risenbbox:1,raisedbox:1,flangebox:1,flatflange:1,nozzlebox:1,roundbox:1,wsbox:1,valveend:1,roundtop:1};
 function printSidecar(kind,s,job,qty){ const fit=F[kind];
   return {inputs:inputsFor(kind,s), allow:allowFor(kind,s), fitting:fit?(fit.name+(fit.sub?' · '+fit.sub:'')):kind, name:fit?fit.name:'', job:job||null, qty:qty||1}; }
-function printOpts(){ return {page:SET.page, orient:'auto', brand:(PRO&&SET.brand)||undefined, date:new Date(), version:'4.91.0'}; }
+function printOpts(){ return {page:SET.page, orient:'auto', brand:(PRO&&SET.brand)||undefined, date:new Date(), version:'4.92.0'}; }
 function sizeTag(p){ p=p||{}; const n=v=>v!=null&&v!==''&&isFinite(+v)&&+v>0?String(+v):'', ins=n(p.insulation)?'+'+n(p.insulation):'';
   const two=(a,b,j)=>n(a)&&n(b)?n(a)+j+n(b):n(a);
   const sz=p.mainPipeOD?two(p.mainPipeOD,p.branchPipeOD||p.stubPipeOD,'x')+ins : p.trunnionPipeOD?two(p.trunnionPipeOD,p.bendPipeOD,' on ')+ins
@@ -14739,7 +14788,7 @@ function form(kind, presetParams, je){
     const gb=document.getElementById('genBtn'); if(!gb) return;
     gb.classList.add('plotting');
 
-    setTimeout(()=>{ try{ const d=buildDoc(); saveOut(d.out.doc.output('blob'), d.name); toast(d.msg+(IOS?' · choose Print or Save to Files':' · sent to your downloads')); }
+    setTimeout(()=>{ try{ const d=buildDoc(); saveOut(d.out.doc.output('blob'), d.name); toast(d.msg+(IOS?' · choose Print or Save to Files':' · sent to your downloads')); madeAdd('p',[{kind,s}]); }
       catch(e){ setProblem(e.message||'That will not make a pattern.'); toast(e.message); }
       finally{ setTimeout(()=>gb.classList.remove('plotting'),350); } },80); };
   async function shareIt(btn){
@@ -14754,6 +14803,7 @@ function form(kind, presetParams, je){
         catch(e){ if(e&&e.name==='AbortError') return;
           saveOut(d.out.doc.output('blob'), d.name); toast('Share failed ('+((e&&e.name)||'error')+') — '+(IOS?'opened the save sheet instead.':'saved the PDF instead.')); } }
       else { saveOut(d.out.doc.output('blob'), d.name); toast(IOS?'Sharing is not available here — opened the save sheet instead.':'This browser cannot share files — saved the PDF instead.'); }
+      madeAdd('p',[{kind,s}]);
     } finally { setTimeout(()=>btn.classList.remove('plotting'),350); } }
   const sb=document.getElementById('shareBtn'); if(sb) sb.onclick=()=>{
     if(busy()||!preflight()) return;
@@ -14767,7 +14817,7 @@ function form(kind, presetParams, je){
     else pats=[form._pat];
     const left=pats.filter(markOut).length; pats=pats.filter(p=>!markOut(p));
     if(!pats.length){ toast('A hole template has no part for the table - print it and mark the hole out.'); return; }
-    dxfModal(pats.map(p=>({pat:p, qty:cutCount(p), label:pieceCaption(p)||fit.name})), name, {single, layout:form._lay||null, left}); };
+    dxfModal(pats.map(p=>({pat:p, qty:cutCount(p), label:pieceCaption(p)||fit.name})), name, {single, layout:form._lay||null, left, made:[{kind,s}]}); };
   const jb=document.getElementById('jobBtn'); if(jb) jb.onclick=()=>{ if(!PRO) return showUnlock(); flushRefresh(); saveToJob(kind,s,je); };
   store.set('cm_drew',false); refresh(); store.set('cm_drew',true);
   if(je&&je.base==null) je.base=JSON.stringify(s);
@@ -15177,13 +15227,13 @@ function dxfModal(parts, name, opt){
       catch(e){ failed(e); return; }
       bg.close();
       saveOut(new Blob([dxf],{type:'application/dxf'}), name+suffix+'.dxf');
-      toast(n>1?'DXF saved to your downloads — '+n+' parts in one file.':'DXF saved to your downloads.'); return; }
+      toast(n>1?'DXF saved to your downloads — '+n+' parts in one file.':'DXF saved to your downloads.'); madeAdd('x',opt.made); return; }
     if(!res.sheets.length){ toast('Nothing fits that sheet'+wontFit(res)); return; }
     const N=res.sheets.length;
     let files; try{ files=res.sheets.map(s=>FP.toSheetDXF(s,wo)); }catch(e){ failed(e); return; }
     bg.close();
     for(let i=0;i<N;i++) await saveOut(new Blob([files[i]],{type:'application/dxf'}), name+suffix+' sheet '+res.sheets[i].n+' of '+N+'.dxf');
-    toast(FP.nestStats(res).text+(N>1?' — '+N+' files, one per sheet':'')+wontFit(res)+'.'); };
+    toast(FP.nestStats(res).text+(N>1?' — '+N+' files, one per sheet':'')+wontFit(res)+'.'); madeAdd('x',opt.made); };
   return bg; }
 
 function jeItem(je){ const job=je&&JOBS.find(j=>j.id==je.jobId), it=job&&job.items[je.index]; return it&&it.kind===je.kind?{job,it}:null; }
@@ -15211,11 +15261,11 @@ function setSnap(kind,params){ const seen={}, real=SET, st=F[kind]?jobState(kind
   SET=new Proxy(real,{get:(t,k)=>{ if(PATSET.indexOf(k)>=0) seen[k]=1; return t[k]; }});
   try{ r=itemBuild(kind,params,st); }finally{ SET=real; }
   const set={}; PATSET.forEach(k=>{ if(seen[k]) set[k]=SET[k]; });
-  return Object.assign({ver:'4.91.0', set}, r&&r.ps?{fp:FP.cutPrint(r.ps)[0]}:{}); }
+  return Object.assign({ver:'4.92.0', set}, r&&r.ps?{fp:FP.cutPrint(r.ps)[0]}:{}); }
 function itemCheck(it){ const out={diff:[], moved:false}; if(!it||!F[it.kind]) return out;
   const now=realSet(), key=r=>r.ps?FP.cutPrint(r.ps).join(' '):'x '+r.err, snap=itSet(it);
   const saved=withSet(snap,()=>itemBuild(it.kind,it.params)); if(!saved.ps) return out;
-  if(it.fp&&it.ver!=='4.91.0'&&FP.cutPrint(saved.ps)[0]!==it.fp) out.moved=true;
+  if(it.fp&&it.ver!=='4.92.0'&&FP.cutPrint(saved.ps)[0]!==it.fp) out.moved=true;
   const was=key(saved);
   Object.keys(snap).concat(Object.keys(SNAPWAS).filter(k=>!(k in snap))).forEach(k=>{ if(now[k]===snapVal(snap,k)) return;
     if(key(withSet(Object.assign({},snap,{[k]:now[k]}),()=>itemBuild(it.kind,it.params)))!==was) out.diff.push(k); });
@@ -15348,9 +15398,9 @@ function jobDetail(id){
   job.items.forEach((it,i)=>setTimeout(()=>{ const row=app.querySelector('.jobrow[data-i="'+i+'"] .jt'); if(!row||!document.body.contains(row)||job.items[i]!==it) return;
     const r=itemKit(it); if(r.err&&!row.querySelector('.jbad')) row.insertAdjacentHTML('beforeend','<div class="meta jbad" style="color:var(--danger)">Will not build: '+esc(r.err)+'</div>'); },20*i));
   document.getElementById('jobPdf').onclick=()=>scaleCheck('Got it — save the PDF',()=>reprint(job.items,'print',today=>{
-    const pats=[], bad=[], sides=[];
+    const pats=[], bad=[], sides=[], made=[];
     for(const it of job.items){ const r=itemKit(it,today); if(r.err){ bad.push({it, err:r.err}); continue; }
-      const q=it.qty||1;
+      const q=it.qty||1; made.push({kind:it.kind, s:r.p});
       const side=withSet(today?null:itSet(it),()=>printSidecar(it.kind, r.p, {name:job.name, note:it.note||''}, q));
       r.ps.forEach(pt=>{ pt.print=side; });
       sides.push(side); pats.push(...r.ps); }
@@ -15359,17 +15409,17 @@ function jobDetail(id){
     shortBy(bad, pats.length?'Print the rest':'', ()=>{
       const t=fileSafe(job.name+' - job pack '+paperName(SET.page));
       const out=FP.makeKitPDF(window.jspdf.jsPDF, pats, Object.assign(printOpts(),{title:t, leftOut:bad.map(b=>b.it.name+((b.it.qty||1)>1?' ×'+b.it.qty:'')+' will not build: '+b.err)}));
-      saveOut(out.doc.output('blob'), t+'.pdf');
+      saveOut(out.doc.output('blob'), t+'.pdf'); madeAdd('p',made);
       toast('Job pack — '+out.pieces+' pattern'+(out.pieces===1?'':'s')+' · '+pagesTxt(out)+(bad.length?' · '+bad.length+' left out':'')); }); }));
   { const jd=document.getElementById('jobDxf'); if(jd) jd.onclick=()=>{ if(!dxfGate()) return; reprint(job.items,'cut',jobCut); }; }
   const jobCut=today=>{
-    const parts=[], bad=[]; let left=0;
+    const parts=[], bad=[], made=[]; let left=0;
     for(const it of job.items){ const r=itemKit(it,today); if(r.err){ bad.push({it, err:r.err}); continue; }
-      const q=it.qty||1, ps=r.ps;
+      const q=it.qty||1, ps=r.ps; if(ps.some(pt=>!markOut(pt))) made.push({kind:it.kind, s:r.p});
       left+=ps.filter(markOut).length;
       ps.filter(pt=>!markOut(pt)).forEach(pt=>{ const pn=pieceCaption(pt); parts.push({pat:pt, qty:cutCount(pt)*q, label:pn?(job.items.length>1?it.name+' · ':'')+pn:it.name}); }); }
     if(!parts.length&&!bad.length) return toast('Nothing in this job to cut yet - add a fitting.');
-    shortBy(bad, parts.length?'Lay out the rest':'', ()=>dxfModal(parts, fileSafe(job.name+' - job'), {left})); };
+    shortBy(bad, parts.length?'Lay out the rest':'', ()=>dxfModal(parts, fileSafe(job.name+' - job'), {left, made})); };
 }
 function describe(it){ const fit=F[it&&it.kind], q=(it.qty||1)>1?'×'+it.qty+' · ':'';
   if(!fit) return q+'Not in this version of the app';
@@ -15423,12 +15473,13 @@ function settingsPage(){
     +grp('Pro &amp; licence')+`<div class="slist">`
     +(PRO?`<div class="srow"><div class="sl"><span class="okline">${UIC.check}${BRAND.name} ${CNC?'Pro + Workshop (DXF)':'Pro'} is active</span><span class="sh">${CNC?'All fittings, DXF, Jobs and branding on this device.':'All fittings, printable PDFs, Jobs and branding on this device.'+(WS_QUIET?'':' DXF is part of Workshop.')}${seatTxt?' '+seatTxt:''}${lic?' '+lic:''}</span></div><div class="sc">${lic?'<button type="button" class="btn" id="sLicChk">Check now</button>':''}</div></div>`
         :row(BRAND.name+' Free',(sv?seatsMsg(sv)+' ':'')+(pw?pendMsg(0)+' ':'')+'Free keeps '+freeList()+'. '+(IOS?'Pro unlocks':'A Pro code unlocks')+' every other fitting, printable PDFs and Jobs on this device'+(WS_QUIET?'.':'; DXF is part of Workshop.'),`${sv||pw?'<button type="button" class="btn" id="sLicChk">Check now</button>':''}<button type="button" class="btn primary" id="sUp">Go Pro</button>`))
+    +((PRO&&MADE_URL)?row('Pattern counts','Counts each pattern you print or export, by fitting and size, and sends the counts to '+BRAND.name+', so we can see which fittings are used most. No job names, drawings or files are sent.',segHTML('sMade',(SET.made!==false&&store.get('cm_made_note',false))?1:0,[[1,'On'],[0,'Off']])):'')
     +`</div>`
     +grp('Backup')+`<div class="slist">`
     +row('Jobs, settings and licence','Keep a copy off the phone — a lost or wiped phone takes its jobs with it.','<button type="button" class="btn" id="sExport">Export</button><button type="button" class="btn" id="sImport">Restore</button>')
     +`</div><input type="file" id="sImportFile" accept=".json,application/json" class="hide">`
     +grp('About')+`<div class="slist">`
-    +row('Version','',`<span class="val">v4.91.0</span>`,null,'kv')
+    +row('Version','',`<span class="val">v4.92.0</span>`,null,'kv')
     +(SITE_URL?row('Website','',`<a href="${SITE_URL}" target="_blank" rel="noopener">${BRAND.site}</a>`,null,'kv'):'')
     +(LEGAL_PRIVACY?row('Privacy','',`<a href="${LEGAL_PRIVACY}" target="_blank" rel="noopener">Privacy policy</a>`,null,'kv'):'')
     +(LEGAL_TERMS?row('Terms of Use','',`<a href="${LEGAL_TERMS}" target="_blank" rel="noopener">Apple standard EULA</a>`,null,'kv'):'')
@@ -15475,6 +15526,7 @@ function settingsPage(){
     const ins=document.getElementById('sIns'); if(ins) ins.disabled=FIN(); });
   document.getElementById('sShade').querySelectorAll('button').forEach(b=>b.onclick=()=>{ document.getElementById('sShade').querySelectorAll('button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); SET.shade3d=b.dataset.v; saveSet(); });
   document.getElementById('sPic').querySelectorAll('button').forEach(b=>b.onclick=()=>{ document.getElementById('sPic').querySelectorAll('button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); SET.picStyle=b.dataset.v; saveSet(); mpRefresh(); });
+  { const sm=document.getElementById('sMade'); if(sm) sm.querySelectorAll('button').forEach(b=>b.onclick=()=>{ sm.querySelectorAll('button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); madeSwitch(b.dataset.v==='1'); }); }
   { const ss=document.getElementById('sSting'); if(ss) ss.querySelectorAll('button').forEach(b=>b.onclick=()=>{ ss.querySelectorAll('button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); SET.sting=b.dataset.v==='1'; saveSet(); }); }
   const up=document.getElementById('sUp'); if(up) up.onclick=showUnlock;
   const sr=document.getElementById('sScaleRe'); if(sr) sr.onclick=()=>{ store.set('cm_seen_scale',false); toast('The 100% reminder shows before your next print.'); repage(settingsPage); };
@@ -15483,7 +15535,7 @@ function settingsPage(){
   { const ib=document.getElementById('sInstall'); if(ib) ib.onclick=async()=>{ const ev=window._installEvt; if(!ev) return;
     ev.prompt(); const r=await ev.userChoice; if(r.outcome==='accepted'){ toast('Installing - check your home screen.'); window._installEvt=null; const sr=ib.closest('.srow'); if(sr) sr.remove(); } }; }
   document.getElementById('sExport').onclick=()=>{
-    const data={app:BRAND.name,ver:'4.91.0',exported:new Date().toISOString(),settings:realSet(),jobs:JOBS,pro:PRO,proExp:store.get('cm_pro_exp',null),proCode:store.get('cm_pro_code',null)};
+    const data={app:BRAND.name,ver:'4.92.0',exported:new Date().toISOString(),settings:realSet(),jobs:JOBS,pro:PRO,proExp:store.get('cm_pro_exp',null),proCode:store.get('cm_pro_code',null)};
     const blob=new Blob([JSON.stringify(data,null,1)],{type:'application/json'});
     saveOut(blob, BRAND.name+'_backup_'+new Date().toISOString().slice(0,10)+'.json');
     toast('Backup saved - keep a copy off the phone.'); };
@@ -15578,6 +15630,7 @@ function takeHash(boot){
     else { store.set('cm_drew',true); setTimeout(()=>toast('The last fitting ('+F[k].name+') did not finish drawing - check its sizes.'),400); } } }
 addEventListener('hashchange',()=>takeHash(false));
 refreshLicence(); window.addEventListener('online',()=>{ refreshLicence(); });
+madeSend(); window.addEventListener('online',()=>{ madeSend(); }); setTimeout(madeNote,2500);
 PLAY.init();
 function firstRun(){
   const pages=[['a3','A3'],['a4','A4'],['letter','Letter']];
